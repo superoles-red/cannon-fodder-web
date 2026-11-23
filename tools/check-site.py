@@ -2,6 +2,8 @@
 from hashlib import sha256
 from html.parser import HTMLParser
 from pathlib import Path
+from urllib.parse import urlsplit
+import re
 
 WEB = Path(__file__).resolve().parents[1] / 'web'
 
@@ -10,7 +12,7 @@ class LocalFiles(HTMLParser):
     def handle_starttag(self, tag, attributes):
         for key, value in attributes:
             if key in ('href', 'src') and value and ':' not in value:
-                assert (WEB / value).is_file(), f'Missing {value}'
+                assert (WEB / urlsplit(value).path).is_file(), f'Missing {value}'
 
 
 LocalFiles().feed((WEB / 'index.html').read_text())
@@ -25,6 +27,14 @@ for name in ('CFCOVER.DAT', 'CANNON2.DAT', 'Cannon Fodder.ofc', 'PC Format.ofc')
 assert 'CF_ENG.DAT' not in loader, 'Retail archive included in preload manifest'
 assert b'\x6f\x15\x00\x00\x09INT26.VOC' not in assets, 'Retail archive embedded in demo package'
 assert not any(p.name.lower() == 'cf_eng.dat' or p.suffix.lower() == '.exe' for p in WEB.rglob('*'))
+packages = list((WEB / 'campaigns').iterdir())
+assert packages, 'Missing direct-play package'
+for packet in packages:
+    assert re.fullmatch(r'[0-9a-f]{32}\.bin', packet.name), f'Unexpected campaign file {packet.name}'
+    assert packet.stat().st_size == 1204791 + 12 + 16, 'Invalid sealed campaign size'
+for file in WEB.rglob('*'):
+    if file.is_file() and file.suffix in ('.html', '.js', '.css', '.txt'):
+        assert not re.search(rb'#play=[A-Za-z0-9_-]{43}', file.read_bytes()), 'Private URL in published site'
 assert (engine / 'licenses' / 'COPYING').is_file()
 for path in sorted(engine.glob('OpenFodder.*')):
     print(f'{sha256(path.read_bytes()).hexdigest()}  {path.name}')

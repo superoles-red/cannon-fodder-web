@@ -1,14 +1,55 @@
-// Usage: node tools/smoke.cjs URL chromium|webkit|firefox desktop|touch [CF_ENG.DAT]
+// Usage: node tools/smoke.cjs URL chromium|webkit|firefox desktop|touch [CF_ENG.DAT|--direct]
+// For --direct, pipe the key, #play fragment, or complete play URL through stdin.
 // Install playwright and its browser first, or set PLAYWRIGHT_MODULE to an installed copy.
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
+const { createHash } = require('node:crypto');
 const path = require('node:path');
 const os = require('node:os');
 const browsers = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 
+async function privateKeyFromStdin() {
+  let value = '';
+  for await (const chunk of process.stdin) value += chunk;
+  const candidate = value.trim().split('#play=').at(-1);
+  assert(/^[A-Za-z0-9_-]{43}$/.test(candidate), 'Expected a 32-byte private play key on stdin.');
+  assert.equal(Buffer.from(candidate, 'base64url').byteLength, 32);
+  return candidate;
+}
+
+async function checkRetailRuntime(page) {
+  await page.waitForFunction(() => {
+    try {
+      return Module.FS.stat('/Data/Dos_CD/CF_ENG.DAT').size === 1204791 &&
+             Module.FS.stat('/Campaigns/Cannon Fodder.ofc').size > 0;
+    } catch { return false; }
+  }, undefined, {timeout: 60000});
+  const retail = await page.evaluate(async () => {
+    const dir = '/Data/Dos_CD/CF_ENG.DAT';
+    const game = Module.FS.readFile(dir);
+    const digest = await crypto.subtle.digest('SHA-256', game);
+    const camp = JSON.parse(Module.FS.readFile('/Campaigns/Cannon Fodder.ofc', {encoding:'utf8'}));
+    return {
+      hash: Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2,'0')).join(''),
+      missions: camp.Missions.length,
+      phases: camp.Missions.reduce((n,m) => n + m.Phases.length,0),
+      selected: Module.arguments[Module.arguments.indexOf('--campaign') + 1]
+    };
+  });
+  assert.deepEqual(retail, {
+    hash:'737387eecaa297e2fb1838ef7a70d74e35be73251ef468b8121b47d29577c817',
+    missions:24, phases:72, selected:'Cannon Fodder'
+  });
+}
+
 async function run() {
-  const [url, engine = 'chromium', input = 'desktop', dat] = process.argv.slice(2);
+  const [url, engine = 'chromium', input = 'desktop', target] = process.argv.slice(2);
+  const direct = target === '--direct';
+  const dat = direct ? null : target;
   assert(url && ['desktop', 'touch'].includes(input), 'Specify a test URL and input type.');
+  const base = new URL(url);
+  assert(!base.hash, 'Pass the public URL as the argument. Use stdin for the private play link.');
+  const secret = direct ? await privateKeyFromStdin() : '';
   const mobile = input === 'touch';
   const output = await fs.mkdtemp(path.join(os.tmpdir(), 'cannon-fodder-smoke-'));
   const browser = await browsers[engine].launch();
@@ -20,12 +61,33 @@ async function run() {
     const context = await browser.newContext(options);
     const page = await context.newPage();
     const errors = [];
-    page.on('pageerror', err => errors.push(err.message));
-    page.on('response', res => { if (res.status() >= 400) errors.push(res.status() + ' ' + res.url()); });
-    await page.goto(url);
+    let pickerCount = 0;
+    let sentSecret = false;
+    let downloads = 0;
+    const packageName = direct ? createHash('sha256').update(Buffer.from(secret,'base64url'))
+      .digest('hex').slice(0,32) + '.bin' : null;
+    const isCampaignPackage = address => address.origin === base.origin &&
+      address.pathname.endsWith('/campaigns/' + packageName);
+    page.on('filechooser', () => { pickerCount++; });
+    page.on('pageerror', err => errors.push(direct ? err.name : err.message));
+    page.on('response', res => {
+      const address = new URL(res.url());
+      if (direct && isCampaignPackage(address) && res.ok()) downloads++;
+      if (res.status() >= 400) errors.push(res.status() + ' ' + address.pathname);
+    });
+    if (direct) {
+      page.on('request', req => {
+        if (req.url().includes(secret) || (req.postData() || '').includes(secret) ||
+            Object.values(req.headers()).some(h => h.includes(secret))) sentSecret = true;
+      });
+    }
+    await page.goto(direct ? base.href + '#play=' + secret : base.href);
     const canvas = page.locator('#canvas');
-    await page.waitForFunction(() => !document.querySelector('#demo').disabled && !!window.CFText);
-    await page.screenshot({path: path.join(output, 'launcher.png')});
+    await page.waitForFunction(() => !!window.CFText);
+    if (!direct) {
+      await page.waitForFunction(() => !document.querySelector('#demo').disabled);
+      await page.screenshot({path: path.join(output, 'launcher.png')});
+    }
     await page.evaluate(() => {
       window.renderedLabels = new Set();
       const draw = CFText.draw;
@@ -39,10 +101,18 @@ async function run() {
       await page.waitForFunction(() => document.querySelector('#status').textContent.includes('CF_ENG.DAT'));
       assert(await page.locator('#launcher').isVisible());
       await page.locator('#file').setInputFiles(dat);
-    } else {
+    } else if (!direct) {
       await page.locator('#demo').click();
     }
     await page.waitForFunction(() => !!window.Module?.SDL3?.makePointerEventCStruct, undefined, {timeout:60000});
+    if (direct) {
+      // No clicks or data imports have been performed in this fresh context.
+      assert(await page.locator('#player').isVisible(), 'Private link did not enter the game');
+      assert(await page.locator('#launcher').isHidden(), 'Private link stopped at the launcher');
+      await checkRetailRuntime(page);
+      assert.equal(downloads, 1, 'A clean browser must fetch the retail package from this site');
+      assert.equal(pickerCount, 0, 'The direct launch opened a file picker');
+    }
     async function point(fx, fy) {
       const box = await canvas.boundingBox();
       assert(box && box.width > 100 && box.height > 100);
@@ -134,10 +204,29 @@ async function run() {
       await page.reload();
       await page.locator('#retail').waitFor({state:'visible'});
     }
+    if (direct) {
+      // Routing disables Playwright's HTTP cache. Block the file to prove the
+      // second launch actually recovers from the browser's local game store.
+      let reloadDownloads = 0;
+      await page.route(isCampaignPackage, route => {
+        reloadDownloads++;
+        return route.abort('internetdisconnected');
+      });
+      await page.reload();
+      await page.waitForFunction(() => !!window.Module?.SDL3?.makePointerEventCStruct, undefined, {timeout:60000});
+      await checkRetailRuntime(page);
+      assert.equal(reloadDownloads, 0, 'The repeat launch requested the encrypted data again');
+      assert.equal(pickerCount, 0, 'Reload opened a file picker');
+      assert.equal(sentSecret,false, 'The private key appeared in a network request');
+    }
     assert.deepEqual(errors,[]);
-    console.log('PASS', engine, browser.version(), input, dat ? 'retail' : 'demo', colors, 'sampled colors', output);
+    console.log('PASS', engine, browser.version(), input, direct ? 'direct retail' : dat ? 'retail' : 'demo', colors, 'sampled colors', output);
   } catch (err) {
     console.error('Screenshot directory:',output);
+    if (direct) {
+      // Playwright's navigation errors can include the entire URL.
+      throw new Error(String(err.message).replaceAll(secret, '[redacted]'));
+    }
     throw err;
   } finally {
     await browser.close();

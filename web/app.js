@@ -23,7 +23,7 @@
     return bytes;
   }
 
-  function storedData(bytes) {
+  function storedData(id, bytes) {
     return new Promise((resolve, reject) => {
       const request = indexedDB.open('cannon-fodder-files', 1);
       request.onupgradeneeded = () => request.result.createObjectStore('game');
@@ -33,7 +33,7 @@
         const db = request.result;
         const transaction = db.transaction('game', bytes ? 'readwrite' : 'readonly');
         const store = transaction.objectStore('game');
-        const operation = bytes ? store.put(bytes, 'dos-cd') : store.get('dos-cd');
+        const operation = bytes ? store.put(bytes, id) : store.get(id);
         transaction.oncomplete = () => { db.close(); resolve(operation.result); };
         transaction.onabort = () => { db.close(); reject(transaction.error); };
       };
@@ -56,17 +56,66 @@
     [retailButton, importButton, demoButton].forEach(button => { button.disabled = value; });
   }
 
+  async function openLinkedCampaign(token) {
+    if (!/^[A-Za-z0-9_-]{43}$/.test(token)) {
+      throw Error('Ссылка на кампанию неполная. Откройте её целиком.');
+    }
+    const raw = Uint8Array.from(atob(token.replace(/-/g, '+').replace(/_/g, '/') + '='), ch => ch.charCodeAt(0));
+    const fingerprint = new Uint8Array(await crypto.subtle.digest('SHA-256', raw));
+    const id = Array.from(fingerprint.subarray(0, 16), b => b.toString(16).padStart(2, '0')).join('');
+    const key = await crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['decrypt']);
+    const cacheId = 'sealed-' + id;
+
+    async function unpack(packet) {
+      if (packet.byteLength !== 1204791 + 12 + 16) throw Error('Неполные данные кампании');
+      const plain = await crypto.subtle.decrypt({name: 'AES-GCM', iv: packet.slice(0, 12)}, key, packet.slice(12));
+      return verifiedBytes(new Blob([plain]));
+    }
+
+    // IndexedDB keeps ciphertext. Recover from eviction, unavailable storage or
+    // a corrupt cache by loading the same immutable package from Pages.
+    try {
+      const cached = await storedData(cacheId);
+      if (cached) return await unpack(cached);
+    } catch { }
+    const response = await fetch(new URL('campaigns/' + id + '.bin', document.baseURI));
+    if (response.status === 404) throw Error('По этой ссылке кампания не найдена. Проверьте, что ссылка скопирована целиком.');
+    if (!response.ok) throw Error('Не удалось загрузить кампанию. Обновите страницу, чтобы повторить.');
+    const packet = await response.arrayBuffer();
+    let bytes;
+    try { bytes = await unpack(packet); }
+    catch { throw Error('Не удалось открыть данные кампании. Проверьте ссылку и обновите страницу.'); }
+    try { await storedData(cacheId, packet); } catch { /* This run can continue in memory. */ }
+    return bytes;
+  }
+
   async function prepare() {
     lock(true);
+    const linked = location.hash.startsWith('#play=');
+    let autoStart = false;
     try {
-      try { gameBytes = await storedData(); } catch { /* The file can still be used in memory. */ }
-      if (!gameBytes && location.hostname === '127.0.0.1' && new URLSearchParams(location.search).has('local')) {
-        const response = await fetch('./_original', {cache: 'no-store'});
-        if (response.ok) gameBytes = await verifiedBytes(await response.blob());
+      if (linked) {
+        status.textContent = 'Загрузка полной кампании…';
+        try {
+          gameBytes = await openLinkedCampaign(location.hash.slice('#play='.length));
+        } catch (error) {
+          if (error instanceof TypeError) throw Error('Не удалось скачать кампанию. Проверьте соединение и обновите страницу.');
+          throw error;
+        }
+        autoStart = true;
+      } else {
+        try { gameBytes = await storedData('dos-cd'); } catch { /* Manual import still works. */ }
+        if (!gameBytes && location.hostname === '127.0.0.1' && new URLSearchParams(location.search).has('local')) {
+          const response = await fetch('./_original', {cache: 'no-store'});
+          if (response.ok) gameBytes = await verifiedBytes(await response.blob());
+        }
+        status.textContent = '';
       }
     } catch (error) { status.textContent = error.message; }
     refreshLaunch();
     lock(false);
+    if (autoStart) start(true);
+    document.documentElement.classList.remove('booting');
   }
 
   async function importGame(file) {
@@ -75,7 +124,7 @@
     status.textContent = 'Проверяем файл игры…';
     try {
       gameBytes = await verifiedBytes(file);
-      try { await storedData(gameBytes); }
+      try { await storedData('dos-cd', gameBytes); }
       catch { storageWarning = 'Браузер не сохранил файл. При следующем запуске потребуется выбрать его снова.'; }
       refreshLaunch();
       status.textContent = storageWarning;
@@ -141,7 +190,11 @@
   const back = byId('back');
   let exitTimer;
   back.onclick = () => {
-    if (exitTimer || gameStatus.textContent) { location.reload(); return; }
+    if (exitTimer || gameStatus.textContent) {
+      if (location.hash.startsWith('#play=')) history.replaceState(null, '', location.pathname + location.search);
+      location.reload();
+      return;
+    }
     back.textContent = 'Подтвердить выход';
     back.setAttribute('aria-label', 'Подтвердить выход без сохранения');
     exitTimer = setTimeout(() => {

@@ -27,6 +27,7 @@ button:disabled { opacity: .6; cursor: wait; }
 .start { width: min(100%, 24rem); text-align: center; }
 h1 { margin: 0 auto clamp(1.3rem, 4vh, 2.6rem); }
 h1 img { display: block; width: min(100%, 320px, 55vh); height: auto; margin: auto; image-rendering: pixelated; }
+.booting :is(.actions, #hint, #help) { display: none; }
 .actions { display: grid; gap: .55rem; margin: auto; max-width: 20rem; }
 #hint, #status, details { font-size: .9rem; }
 #hint { margin: .9rem auto; max-width: 19rem; color: #aaa99e; }
