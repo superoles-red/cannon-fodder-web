@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#080908">
+  <meta name="description" content="Первая Cannon Fodder в браузере. Оригинальная кампания GOG и демоверсия PC Format на движке Open Fodder.">
+  <title>Cannon Fodder</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="localization.js"></script>
+  <script defer src="save-name.js"></script>
+  <script defer src="input.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <main id="launcher" aria-label="Запуск Cannon Fodder">
+    <section class="start">
+      <h1><img src="title.png" width="320" height="257" alt="Cannon Fodder"></h1>
+      <div class="actions">
+        <button id="retail" type="button" hidden>Играть в полную версию</button>
+        <button id="demo" class="primary" type="button">Играть в демоверсию</button>
+        <button id="import" type="button">Открыть полную версию…</button>
+      </div>
+      <input id="file" type="file" accept=".dat" hidden>
+      <p id="hint">Для полной кампании выберите CF_ENG.DAT из первой Cannon Fodder.</p>
+      <p id="status" role="status" aria-live="polite"></p>
+      <details id="help">
+        <summary>Управление и файлы</summary>
+        <p>Щелчок левой кнопкой отправляет отряд в указанную точку, правая кнопка ведёт огонь. На телефоне коснитесь карты для движения. Включите «Огонь» и удерживайте палец на цели для стрельбы. Касание вторым пальцем во время стрельбы применяет выбранную гранату или ракету. Кнопка «Пауза» соответствует клавише P.</p>
+        <p>Демоверсия PC Format открывается сразу. Для всех 24 миссий один раз выберите CF_ENG.DAT из установленной версии GOG или DOS CD. Файл и сохранения хранятся в этом браузере на этом устройстве.</p>
+        <label for="language">Текст игры</label>
+        <select id="language"><option value="ru">Русский</option><option value="en">English</option></select>
+        <p><label><input type="checkbox" id="intro"> Показать вступление игры</label></p>
+        <p><a href="https://github.com/superoles-red/cannon-fodder-web">Проект на GitHub</a> · <a href="https://github.com/OpenFodder/openfodder">Open Fodder</a></p>
+      </details>
+    </section>
+  </main>
+  <main id="player" aria-label="Игра" hidden>
+    <div id="screen"><canvas id="canvas" width="320" height="200" tabindex="0" aria-label="Игровое поле Cannon Fodder"></canvas>
+      <input id="touch-save-name" type="text" maxlength="12" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="done" aria-label="Имя сохранения" hidden>
+      <p id="game-status" role="status" aria-live="polite"></p>
+    </div>
+    <nav aria-label="Управление игрой">
+      <button id="fire-toggle" class="touch-only" type="button" aria-pressed="false">Огонь</button>
+      <button id="menu-key" type="button">Пауза</button>
+      <button id="fullscreen" type="button">На весь экран</button>
+      <button id="back" type="button">К запуску</button>
+    </nav>
+  </main>
+</body>
+</html>

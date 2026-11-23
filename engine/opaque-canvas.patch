@@ -1,0 +1,24 @@
+diff --git a/Source/Window.cpp b/Source/Window.cpp
+index 0995e37..c9253ee 100644
+--- a/Source/Window.cpp
++++ b/Source/Window.cpp
+@@ -88,6 +88,10 @@ bool cWindow::InitWindow( const std::string& pWindowTitle ) {
+ 		return false;
+ 	}
+ 
++    // Additive sprite rendering preserves destination alpha. Start on an opaque target.
++    SDL_SetRenderDrawColor(mRenderer, 0, 0, 0, SDL_ALPHA_OPAQUE);
++    SDL_RenderClear(mRenderer);
++
+ 	SDL_SetHintWithPriority(SDL_HINT_MOUSE_RELATIVE_WARP_MOTION, "1", SDL_HINT_OVERRIDE);
+     // Capture is explicit. Hidden edge warps must not activate SDL's automatic
+     // warp-to-relative emulation when the player releases the mouse.
+@@ -358,7 +362,7 @@ bool cWindow::CanChangeToMultiplier( const int pNewMultiplier ) {
+ void cWindow::FrameEnd() {
+ 	SDL_RenderPresent( mRenderer );
+     
+-	SDL_SetRenderDrawColor(mRenderer, 0, 0, 0, 0);
++	SDL_SetRenderDrawColor(mRenderer, 0, 0, 0, SDL_ALPHA_OPAQUE);
+ 	SDL_RenderClear( mRenderer );
+ }
+ 

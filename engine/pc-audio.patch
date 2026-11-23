@@ -1,0 +1,69 @@
+diff --git a/Source/Versions.cpp b/Source/Versions.cpp
+index 0a01127..1875477 100644
+--- a/Source/Versions.cpp
++++ b/Source/Versions.cpp
+@@ -332,6 +332,36 @@ bool sGameVersion::CanUseAmigaSound() const {
+ 	return false;
+ }
+ 
++#ifdef __EMSCRIPTEN__
++namespace {
++// Use the original PC effects and module title song alongside the CF1
++// score that Open Fodder publishes for the DOS edition.
++class cBrowserPCSound final : public cSound_PC {
++    cSound_Amiga score;
++public:
++    void Music_Play(int16 track, int16 song) override {
++        if (track == 16 && g_Fodder->mVersionCurrent->isPCFormat()) {
++            score.Music_Stop();
++            cSound_PC::Music_Play(track, song);
++        } else {
++            cSound_PC::Music_Stop();
++            score.Music_Play(track, song);
++        }
++    }
++    void Music_Stop() override {
++        cSound_PC::Music_Stop();
++        score.Music_Stop();
++    }
++    void Music_SetVolume(int16 channel, int16 volume) override {
++        score.Music_SetVolume(channel, volume);
++    }
++    int16 Music_GetVolume(int16 channel) override {
++        return score.Music_GetVolume(channel);
++    }
++};
++}
++#endif
++
+ std::shared_ptr<cSound> sGameVersion::GetSound() const {
+ 
+ 	// Check for JON.INS in the game data folder, this allows replacing PC audio with Amiga for both CF1 and CF2
+@@ -343,7 +373,11 @@ std::shared_ptr<cSound> sGameVersion::GetSound() const {
+ 		if (isCannonFodder2())
+ 			return std::make_shared<cSound_PC2>();
+ 
+-		return std::make_shared<cSound_PC>();
++#ifdef __EMSCRIPTEN__
++        return std::make_shared<cBrowserPCSound>();
++#else
++        return std::make_shared<cSound_PC>();
++#endif
+ #else
+ 		return std::make_shared<cSound_Null>();
+ #endif
+@@ -364,6 +398,14 @@ std::string sGameVersion::getDataPath() const {
+ }
+ 
+ std::string sGameVersion::getDataFilePath(std::string pFile) const {
++#ifdef __EMSCRIPTEN__
++    // Feed the compressed RJP bank through the regular resource decoder.
++    if (isPC() && pFile.size() >= 4) {
++        const auto extension = pFile.substr(pFile.size() - 4);
++        if (extension == ".SNG" || extension == ".INS")
++            return "/Data/CF1Music/" + pFile;
++    }
++#endif
+ 
+ 	// First try get the file from found files in the data folder
+ 	auto path = g_ResourceMan->GetFilePath(this, pFile);

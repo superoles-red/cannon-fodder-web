@@ -1,0 +1,183 @@
+diff --git a/Source/GUI_Element.cpp b/Source/GUI_Element.cpp
+index 43bd57e..61f8739 100644
+--- a/Source/GUI_Element.cpp
++++ b/Source/GUI_Element.cpp
+@@ -65,6 +65,14 @@ static std::string GUI_SaveDialog_FitText(cFodder* pFodder, const std::string& p
+     std::string SafeText = GUI_SaveDialog_SafeText(pText);
+     if (!pFodder || pMaxPx <= 0)
+         return "";
++#ifdef __EMSCRIPTEN__
++    // The English label may already exceed this panel before translation.
++    // Pass its full key and the available width to the browser text renderer.
++    if (EM_ASM_INT({
++        return globalThis.CFText && globalThis.CFText.canDraw(UTF8ToString($0)) ? 1 : 0;
++    }, pText.c_str()))
++        return pText + '\x1f' + std::to_string(pMaxPx);
++#endif
+ 
+     std::string Result;
+     int Width = 0;
+@@ -1779,6 +1787,9 @@ std::string cFodder::GUI_Save_File(const char* pTitle, const std::vector<sSavedG
+ 
+     do
+     {
++#ifdef __EMSCRIPTEN__
++        EM_ASM({ globalThis.CFSaveName?.show(UTF8ToString($0)); }, mInput.c_str());
++#endif
+         size_t YOffset = PLATFORM_BASED(0, 25);
+ 
+         mSurface->clearBuffer();
+@@ -1863,6 +1874,9 @@ std::string cFodder::GUI_Save_File(const char* pTitle, const std::vector<sSavedG
+     }
+ 
+     mGUI_Select_File_ShownItems = OriginalShownItems;
++#ifdef __EMSCRIPTEN__
++    EM_ASM({ globalThis.CFSaveName?.hide(); });
++#endif
+     return (mGUI_SaveLoadAction == 1) ? "" : SelectedFile;
+ }
+ 
+@@ -2092,6 +2106,18 @@ void cFodder::GUI_Save_Name_Input_Print(int16 pPosY)
+ {
+     (void)pPosY;
+ 
++#ifdef __EMSCRIPTEN__
++    char typed[49] = {}; // Up to 12 Unicode characters, plus the terminator.
++    const int action = EM_ASM_INT({
++        return globalThis.CFSaveName?.take(HEAPU8, $0, $1) || 0;
++    }, typed, sizeof(typed));
++    if (action) {
++        mInput = typed;
++        mGUI_Select_File_SelectedFileIndex = -1;
++        mGUI_SaveLoadAction = action == 2 && !mInput.empty() ? 2 : 3;
++        return;
++    }
++#endif
+     GUI_Input_CheckKey();
+ 
+     if (mKeyCodeAscii == 0x0D)
+@@ -2105,7 +2131,10 @@ void cFodder::GUI_Save_Name_Input_Print(int16 pPosY)
+     {
+         if (mInput.size())
+         {
+-            mInput.pop_back();
++            size_t last = mInput.size() - 1;
++            while (last && (static_cast<unsigned char>(mInput[last]) & 0xC0) == 0x80)
++                --last;
++            mInput.erase(last);
+             mGUI_Select_File_SelectedFileIndex = -1;
+             mGUI_SaveLoadAction = 3;
+         }
+diff --git a/Source/String.cpp b/Source/String.cpp
+index e82ce8f..8bb6cea 100644
+--- a/Source/String.cpp
++++ b/Source/String.cpp
+@@ -27,6 +27,33 @@
+ #include <cctype>
+ #include <cstring>
+ 
++#ifdef __EMSCRIPTEN__
++#include <emscripten.h>
++namespace {
++// Only the browser package installs a translator. The original renderer
++// keeps handling names, untranslated labels and every English-mode glyph.
++int WebFontKind(const uint8* widths) {
++    if (widths == mFont_Briefing_Width) return 0;
++    if (widths == mFont_Underlined_Width) return 1;
++    if (widths == mFont_Recruit_Width) return 2;
++    if (widths == mFont_Intro_Width) return 3;
++    return -1;
++}
++
++EM_JS(int, WebTextWidth, (const char* text, int kind), {
++    if (kind < 0 || !globalThis.CFText) return -1;
++    return globalThis.CFText.width(UTF8ToString(text), kind);
++});
++
++EM_JS(void, WebTextDraw, (const char* text, int kind, int x, int y,
++      uint8_t* surface, int stride, int height, const uint8_t* letter,
++      int cols, int rows, int palette, int underlined), {
++    globalThis.CFText.draw(UTF8ToString(text), kind, x, y, HEAPU8,
++        surface, stride, height, letter, cols, rows, palette, underlined);
++});
++}
++#endif
++
+ void cFodder::String_Input_Print(int16 pPosY) {
+     GUI_Input_CheckKey();
+ 
+@@ -104,6 +131,10 @@ void cFodder::String_Print_Large(std::string pText, const bool pOverAndUnderLine
+ }
+ 
+ int32 cFodder::String_MeasureWidth(const uint8* pWidths, const char* pString) {
++#ifdef __EMSCRIPTEN__
++    const int translated = WebTextWidth(pString, WebFontKind(pWidths));
++    if (translated >= 0) return translated;
++#endif
+     int32 w = 0;
+     for (const char* Text = pString; *Text; ++Text) {
+         uint8 Char = (uint8)(*Text);
+@@ -290,6 +321,10 @@ uint8 SidebarMenuColorBase(cFodder::eSidebarMenuColor c) {
+ } // namespace
+ 
+ int32 cFodder::Sidebar_Menu_MeasureWidth(const std::string& pText) {
++#ifdef __EMSCRIPTEN__
++    const int translated = WebTextWidth(pText.c_str(), 4);
++    if (translated >= 0) return translated;
++#endif
+     int32 w = 0;
+     for (char raw : pText) {
+         const uint8 ch = (uint8)std::toupper((unsigned char)raw);
+@@ -308,6 +343,14 @@ void cFodder::Sidebar_Menu_Print(const std::string& pText,
+     if (!mGraphics || !mSurface || !mSidebar_Screen_BufferPtr)
+         return;
+ 
++#ifdef __EMSCRIPTEN__
++    if (mVersionCurrent->isPC() && WebTextWidth(pText.c_str(), 4) >= 0) {
++        WebTextDraw(pText.c_str(), 4, (int)pX + 16, (int)pY + 16,
++                    mSurface->GetSurfaceBuffer(), mSurface->GetWidth(), mSurface->GetHeight(),
++                    nullptr, 0, 0, (int)pColor, false);
++        return;
++    }
++#endif
+     const uint8 base = SidebarMenuColorBase(pColor);
+ 
+     // The sidebar buffer is only 0x30 (48) px wide — too narrow to stage a
+@@ -443,6 +486,19 @@ void cFodder::String_Print(const uint8* pWidths, int32 pFontSpriteID, size_t pPa
+ 
+     mGUI_Temp_Y = (int16)pParamC;
+     mGUI_Draw_LastHeight = 0;
++#ifdef __EMSCRIPTEN__
++    const int kind = WebFontKind(pWidths);
++    if (!mGUI_Print_String_To_Sidebar && mVersionCurrent->isPC() && mSurface &&
++        mSprite_SheetPtr && WebTextWidth(pText, kind) >= 0) {
++        const auto* letter = Sprite_Get_Sheet(pFontSpriteID, 0);
++        WebTextDraw(pText, kind, (int)pParam08 + 16, (int)pParamC + 16,
++                    mSurface->GetSurfaceBuffer(), mSurface->GetWidth(), mSurface->GetHeight(),
++                    letter->GetGraphicsPtr(), letter->mColCount, letter->mRowCount,
++                    letter->mPalleteIndex, pFontSpriteID == 1 && kind == 1);
++        mGUI_Draw_LastHeight = letter->mRowCount;
++        return;
++    }
++#endif
+ 
+     for (;;) {
+     String_Print_Next:;
+@@ -581,16 +637,7 @@ void cFodder::String_CalculateWidth(int32 pPosX, const uint8* pWidths, const std
+ }
+ 
+ void cFodder::String_CalculateWidth(int32 pPosX, const uint8* pWidths, const char* pString) {
+-    int32 PositionX = 0;
+-
+-    for (const char* Text = pString; *Text; ++Text) {
+-        uint8 Char = *Text;
+-
+-        if (Char == 0xFE || Char == 0xFD || Char == 0xFF)
+-            break;
+-
+-        PositionX += pWidths[Char];
+-    }
++    int32 PositionX = String_MeasureWidth(pWidths, pString);
+ 
+     pPosX -= PositionX;
+     if (pPosX < 0) {

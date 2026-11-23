@@ -1,0 +1,67 @@
+:root {
+  color-scheme: dark;
+  font: 16px/1.45 system-ui, -apple-system, sans-serif;
+  background: #080908;
+  color: #eeeada;
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+[hidden] { display: none !important; }
+button, select { font: inherit; }
+button, select, summary, a { -webkit-tap-highlight-color: transparent; }
+button, select {
+  color: #dcecdc; border: 3px solid;
+  border-image: url(briefing-frame.png) 3 stretch; border-radius: 0;
+  background: #000; padding: .65em 1em; cursor: pointer;
+}
+button:hover { color: #fff; text-decoration: underline; }
+button.primary { color: #fff; font-weight: 700; }
+
+:focus-visible { outline: 2px solid #fff2a6; outline-offset: 3px; }
+button:disabled { opacity: .6; cursor: wait; }
+#launcher {
+  display: grid; min-height: 100vh; min-height: 100svh; place-items: center;
+  padding: max(1.1rem, env(safe-area-inset-top)) 1.2rem max(1.3rem, env(safe-area-inset-bottom));
+  background: #000;
+}
+.start { width: min(100%, 24rem); text-align: center; }
+h1 { margin: 0 auto clamp(1.3rem, 4vh, 2.6rem); }
+h1 img { display: block; width: min(100%, 320px, 55vh); height: auto; margin: auto; image-rendering: pixelated; }
+.actions { display: grid; gap: .55rem; margin: auto; max-width: 20rem; }
+#hint, #status, details { font-size: .9rem; }
+#hint { margin: .9rem auto; max-width: 19rem; color: #aaa99e; }
+#status:not(:empty) { color: #eee2b5; margin: .8rem 0; }
+#status:empty { margin: 0; }
+details { margin: 1rem auto 0; text-align: left; color: #b6b6ab; }
+summary { text-align: center; cursor: pointer; }
+select { margin-left: .5rem; padding: .25em .6em; }
+a { color: #ddd8b9; }
+#player {
+  width: 100%; height: 100vh; height: 100dvh; background: #000;
+  display: flex; flex-direction: column;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+#screen { position: relative; flex: 1; min-height: 0; display: grid; place-items: center; background: #000; container-type: size; }
+#canvas {
+  display: block; background: #000; image-rendering: pixelated; touch-action: none;
+  width: min(100cqw, calc(100cqh * var(--ratio, 1.6))) !important; height: auto !important;
+  max-width: 100%; max-height: 100%; outline: none;
+}
+#game-status {
+  position: absolute; top: 50%; left: 50%; transform: translate(-50%,-50%);
+  max-width: 88%; margin: 0; background: #000; color: #dcecdc;
+  padding: .55rem .9rem; text-align: center; pointer-events: none;
+}
+#game-status:empty { display: none; }
+nav { display: flex; justify-content: center; align-items: center; gap: .5rem; flex-wrap: wrap; padding: .35rem; }
+nav button { min-height: 40px; padding: .35em .85em; font-size: .9rem; }
+#fire-toggle[aria-pressed="true"] { font-weight: 700; color: #fff; text-decoration: underline; }
+.touch-only { display: none; }
+@media (any-pointer: coarse) { .touch-only { display: inline-block; } }
+@media (max-width: 370px) { nav { gap: .2rem; } nav button { padding-inline: .45em; } }
+
+/* On touch screens the original save-name rectangle opens the OS keyboard. */
+#touch-save-name {
+  position: absolute; z-index: 1; opacity: 0; padding: 0; margin: 0;
+  border: 0; font: 16px sans-serif; touch-action: manipulation;
+}

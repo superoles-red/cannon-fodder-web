@@ -1,0 +1,54 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 50d5fae..db3de8c 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -382,15 +382,16 @@ if(EMSCRIPTEN)
+     set_target_properties(openfodder PROPERTIES
+         OUTPUT_NAME "OpenFodder"
+         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_SOURCE_DIR}/RunE"
+-        SUFFIX ".html")
++        SUFFIX ".js")
+     target_link_options(openfodder PRIVATE
+         "-fexceptions"
+         "-sASYNCIFY=1"
+         "-sASYNCIFY_STACK_SIZE=131072"
+         "-sSTACK_SIZE=8388608"
+         "-sALLOW_MEMORY_GROWTH=1"
+-        "-sASSERTIONS=1"
+-        "SHELL:--shell-file \"${CMAKE_SOURCE_DIR}/Projects/emscripten/shell.html\"")
++        "-sASSERTIONS=0"
++        "-sEXPORTED_RUNTIME_METHODS=FS"
++        "SHELL:--pre-js \"${CF_WEB_PORT}/engine/saves.js\"")
+     include(cmake/WebAssets.cmake)
+ else()
+     target_link_libraries(openfodder PRIVATE SDL3::SDL3 SDL3_mixer::SDL3_mixer Threads::Threads)
+diff --git a/cmake/WebAssets.cmake b/cmake/WebAssets.cmake
+index 841d8b6..ca24619 100644
+--- a/cmake/WebAssets.cmake
++++ b/cmake/WebAssets.cmake
+@@ -1,21 +1,14 @@
+-# Keep host executables, disk images, saves, and diagnostics out of the download.
++# Stage the CF1 shareware demo and campaign descriptors only.
+ find_package(Python3 REQUIRED COMPONENTS Interpreter)
+-option(OPENFODDER_WEB_RETAIL_DATA "Include locally installed retail game data in the web bundle" OFF)
+ set(_web_assets "${CMAKE_CURRENT_BINARY_DIR}/web-assets")
+-set(_web_retail_arg "")
+-if(OPENFODDER_WEB_RETAIL_DATA)
+-    set(_web_retail_arg --retail)
+-endif()
+ add_custom_target(openfodder_web_assets
+-    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/Projects/emscripten/package_assets.py"
+-        "${CMAKE_SOURCE_DIR}/Run" "${_web_assets}" ${_web_retail_arg}
++    COMMAND "${Python3_EXECUTABLE}" "${CF_WEB_PORT}/engine/stage.py"
++        "${CMAKE_SOURCE_DIR}/Run" "${_web_assets}"
+     BYPRODUCTS "${_web_assets}/manifest.json"
+-    COMMENT "Stage browser runtime assets"
+     VERBATIM)
+ add_dependencies(openfodder openfodder_web_assets)
+ set_property(TARGET openfodder APPEND PROPERTY LINK_DEPENDS
+-    "${_web_assets}/manifest.json"
+-    "${CMAKE_SOURCE_DIR}/Projects/emscripten/shell.html")
++    "${_web_assets}/manifest.json" "${CF_WEB_PORT}/engine/saves.js")
+ target_link_options(openfodder PRIVATE
+     "SHELL:--preload-file \"${_web_assets}/runtime@/\""
+     "-lidbfs.js")

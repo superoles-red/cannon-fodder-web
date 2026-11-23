@@ -1,0 +1,37 @@
+diff --git a/Source/Fodder.cpp b/Source/Fodder.cpp
+index 2407065..ed8ea1c 100644
+--- a/Source/Fodder.cpp
++++ b/Source/Fodder.cpp
+@@ -2866,7 +2866,9 @@ void cFodder::Prepare(std::shared_ptr<sFodderParameters> pParams)
+ 
+     Sprite_Clear_All();
+ 
++#ifndef __EMSCRIPTEN__
+     g_ScriptingEngine = std::make_shared<cScriptingEngine>();
++#endif
+ }
+ 
+ void cFodder::Mission_Set_Final_TimeRemaining()
+@@ -3964,6 +3966,7 @@ bool cFodder::RandomMapOptions_RunCampaign()
+ 
+ bool cFodder::CreateRandom(sMapParams pParams)
+ {
++    if (!g_ScriptingEngine) return false;
+     mSurface->clearBuffer();
+ 
+     mGame_Data.mCampaign.CreateCustomCampaign();
+diff --git a/Source/ResourceMan.cpp b/Source/ResourceMan.cpp
+index bf893a6..b7f10c3 100644
+--- a/Source/ResourceMan.cpp
++++ b/Source/ResourceMan.cpp
+@@ -407,6 +407,10 @@ void cResourceMan::findVersions() {
+ 	for (auto& ValidPath : mValidPaths) {
+ 		// Loop all known versions
+ 		for (auto& KnownVersion : KnownGameVersions) {
++#ifdef __EMSCRIPTEN__
++            // This build ships only the two fixed CF1 campaigns.
++            if (KnownVersion.isCustom()) continue;
++#endif
+ 			// If this release has files, continue on
+ 			if (mReleaseFiles.find(&KnownVersion) != mReleaseFiles.end())
+ 				continue;

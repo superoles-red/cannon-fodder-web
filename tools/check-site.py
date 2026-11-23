@@ -1,0 +1,30 @@
+"""Validate the static entry point and the published CF1 asset manifest."""
+from hashlib import sha256
+from html.parser import HTMLParser
+from pathlib import Path
+
+WEB = Path(__file__).resolve().parents[1] / 'web'
+
+
+class LocalFiles(HTMLParser):
+    def handle_starttag(self, tag, attributes):
+        for key, value in attributes:
+            if key in ('href', 'src') and value and ':' not in value:
+                assert (WEB / value).is_file(), f'Missing {value}'
+
+
+LocalFiles().feed((WEB / 'index.html').read_text())
+engine = WEB / 'engine'
+assert (engine / 'OpenFodder.wasm').read_bytes()[:8] == b'\0asm\1\0\0\0'
+for name in ('title.png', 'briefing-frame.png'):
+    assert (WEB / name).read_bytes().startswith(b'\x89PNG'), f'Missing original artwork {name}'
+loader = (engine / 'OpenFodder.js').read_text()
+assets = (engine / 'OpenFodder.data').read_bytes()
+for name in ('CFCOVER.DAT', 'CANNON2.DAT', 'Cannon Fodder.ofc', 'PC Format.ofc'):
+    assert name in loader, f'Missing demo or campaign manifest entry {name}'
+assert 'CF_ENG.DAT' not in loader, 'Retail archive included in preload manifest'
+assert b'\x6f\x15\x00\x00\x09INT26.VOC' not in assets, 'Retail archive embedded in demo package'
+assert not any(p.name.lower() == 'cf_eng.dat' or p.suffix.lower() == '.exe' for p in WEB.rglob('*'))
+assert (engine / 'licenses' / 'COPYING').is_file()
+for path in sorted(engine.glob('OpenFodder.*')):
+    print(f'{sha256(path.read_bytes()).hexdigest()}  {path.name}')
