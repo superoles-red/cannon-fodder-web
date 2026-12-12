@@ -3,50 +3,80 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <meta name="theme-color" content="#080908">
-  <meta name="description" content="Первая Cannon Fodder в браузере. Оригинальная кампания GOG и демоверсия PC Format на движке Open Fodder.">
+  <meta name="theme-color" content="#000000">
+  <meta name="description" content="Cannon Fodder и Cannon Fodder 2 в браузере на движке Open Fodder.">
   <title>Cannon Fodder</title>
-  <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="style.css?v=2">
-  <script defer src="localization.js"></script>
+  <link rel="icon" href="icon-192.png">
+  <link rel="apple-touch-icon" href="icon-192.png">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="stylesheet" href="style.css?v=3">
+  <script defer src="packages.js"></script>
+  <script defer src="localization.js?v=3"></script>
   <script defer src="save-name.js"></script>
-  <script defer src="input.js"></script>
-  <script defer src="app.js?v=2"></script>
+  <script defer src="input.js?v=3"></script>
+  <script defer src="app.js?v=3"></script>
 </head>
 <body>
   <main id="launcher" aria-label="Запуск Cannon Fodder">
     <section class="start">
-      <h1><img src="title.png" width="320" height="257" alt="Cannon Fodder"></h1>
-      <div class="actions">
-        <button id="retail" type="button" hidden>Играть в полную версию</button>
-        <button id="demo" class="primary" type="button">Играть в демоверсию</button>
-        <button id="import" type="button">Открыть полную версию…</button>
+      <h1 id="banner"><img src="title.png" width="320" height="257" alt="Cannon Fodder"></h1>
+      <div id="games">
+        <button id="retail" hidden><img src="title.png" alt="">Cannon Fodder</button>
+        <button id="sequel" hidden><img id="second-logo" alt="">Cannon Fodder 2</button>
       </div>
-      <input id="file" type="file" accept=".dat" hidden>
-      <p id="hint">Для полной кампании выберите CF_ENG.DAT из первой Cannon Fodder.</p>
-      <p id="status" role="status" aria-live="polite">Загрузка…</p>
+      <p id="status" role="status">Загрузка…</p>
+      <div class="actions">
+        <button id="import" class="primary">Добавить игру из ZIP</button>
+        <input id="file" type="file" accept=".zip,.dat,application/zip,application/octet-stream" multiple hidden>
+        <button id="demo">Демоверсия PC Format</button>
+        <button id="install" hidden>Установить на телефон</button>
+      </div>
+      <p id="hint">Выберите архив первой или второй части. Можно добавить оба сразу.</p>
       <details id="help">
-        <summary>Управление и файлы</summary>
-        <p>Щелчок левой кнопкой отправляет отряд в указанную точку, правая кнопка ведёт огонь. На телефоне коснитесь карты для движения. Включите «Огонь» и удерживайте палец на цели для стрельбы. Касание вторым пальцем во время стрельбы применяет выбранную гранату или ракету. Кнопка «Пауза» соответствует клавише P.</p>
-        <p>Демоверсия PC Format открывается сразу. Персональная ссылка сразу запускает все 24 миссии. Полную игру также можно открыть вручную из файла CF_ENG.DAT версии GOG или DOS CD. Файл и сохранения хранятся в этом браузере на этом устройстве.</p>
+        <summary>Управление и настройки</summary>
+        <p>Коснитесь поля, чтобы идти. Удерживайте палец и ведите по экрану, чтобы стрелять. Для гранаты или ракеты нажмите её значок и коснитесь цели. Повторное нажатие на значок отменяет выбор.</p>
+        <p>В «Бойцах» отметьте имена и нажмите на эмблему отряда, чтобы отделить бойцов. Нажатие на эмблему другой группы переключает управление. Для объединения направьте отряд к другой группе.</p>
+        <p>На компьютере используйте левую и правую кнопки мыши. Клавиши P и M открывают паузу и карту. Сохранения доступны в лагере, отдельно для каждой игры.</p>
         <label for="language">Текст игры</label>
         <select id="language"><option value="ru">Русский</option><option value="en">English</option></select>
-        <p><label><input type="checkbox" id="intro"> Показать вступление игры</label></p>
+        <p><label><input type="checkbox" id="intro"> Показать вступление</label></p>
+        <p>Файлы и прогресс хранятся в этом браузере. При очистке данных сайта они могут исчезнуть. Для первой части также подходит исходный CF_ENG.DAT из версии GOG.</p>
+        <div class="actions"><button id="export1" hidden></button><button id="export2" hidden></button></div>
         <p><a href="https://github.com/superoles-red/cannon-fodder-web">Проект на GitHub</a> · <a href="https://github.com/OpenFodder/openfodder">Open Fodder</a></p>
       </details>
+      <small id="offline" role="status"></small>
     </section>
   </main>
   <main id="player" aria-label="Игра" hidden>
-    <div id="screen"><canvas id="canvas" width="320" height="200" tabindex="0" aria-label="Игровое поле Cannon Fodder"></canvas>
+    <div id="screen">
+      <canvas id="canvas" width="320" height="200" tabindex="0" aria-label="Игровое поле"></canvas>
       <input id="touch-save-name" type="text" maxlength="12" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="done" aria-label="Имя сохранения" hidden>
-      <p id="game-status" role="status" aria-live="polite"></p>
+      <p id="game-status" role="status"></p>
     </div>
-    <nav aria-label="Управление игрой">
-      <button id="fire-toggle" class="touch-only" type="button" aria-pressed="false">Огонь</button>
-      <button id="menu-key" type="button">Пауза</button>
-      <button id="fullscreen" type="button">На весь экран</button>
-      <button id="back" type="button">К запуску</button>
+    <nav id="controls" aria-label="Управление">
+      <button id="menu-key">Меню</button>
+      <div id="hud" hidden>
+        <button id="map" aria-label="Карта"><canvas width="48" height="11"></canvas>Карта</button>
+        <button id="zoom" aria-label="Изменить площадь обзора">1,6×</button>
+        <button id="squad" aria-controls="drawer" aria-expanded="false"><canvas width="48" height="14"></canvas><span>Бойцы</span></button>
+        <button id="grenade" class="weapon" aria-label="Граната" aria-pressed="false"><canvas width="12" height="11"></canvas><span>0</span></button>
+        <button id="rocket" class="weapon" aria-label="Ракета" aria-pressed="false"><canvas width="12" height="11"></canvas><span>0</span></button>
+        <aside id="drawer" aria-label="Состав отрядов" hidden>
+          <canvas id="roster" width="48" height="58" aria-label="Эмблемы, снаряжение и имена бойцов"></canvas>
+          <p>Для разделения нажмите на имена, затем на эмблему.</p>
+        </aside>
+      </div>
+      <button id="close-map" hidden>К отряду</button>
     </nav>
+    <div id="shade" hidden>
+      <section id="menu" role="dialog" aria-label="Меню">
+        <button id="resume" class="primary">Продолжить</button>
+        <button id="fullscreen">На весь экран</button>
+        <button id="hand">Управление правой рукой</button>
+        <button id="back">К выбору игр</button>
+        <p id="progress-note">Сохранить игру можно в лагере.</p>
+      </section>
+    </div>
   </main>
 </body>
 </html>

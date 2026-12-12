@@ -9,7 +9,12 @@
   const fileInput = byId('file');
   const language = byId('language');
   const datHash = '737387eecaa297e2fb1838ef7a70d74e35be73251ef468b8121b47d29577c817';
-  let gameBytes;
+  const games = new Map();
+  const params = new URLSearchParams(location.search);
+  const sequel = byId('sequel');
+  const packageKey = part => 'campaign-zip-' + part;
+  const android = navigator.userAgentData?.platform === 'Android' || /Android/i.test(navigator.userAgent);
+  let titleURL, installEvent;
   let locked = false;
   let started = false;
   let storageWarning = '';
@@ -40,20 +45,69 @@
     });
   }
 
+  // A package has a fixed layout. Verify it in full before using the offsets.
+  // Never use user-supplied paths or unpack an arbitrary ZIP into the engine.
+  async function readPackage(bytes) {
+    const part = [1, 2].find(i => CFPackages[i].size === bytes.byteLength);
+    if (part) {
+      const profile = CFPackages[part];
+      const hash = await crypto.subtle.digest('SHA-256', bytes);
+      const digest = Array.from(new Uint8Array(hash), n => n.toString(16).padStart(2, '0')).join('');
+      if (digest === profile.sha256) {
+        const files = {};
+        for (const [name, [start, size]] of Object.entries(profile.files))
+          files[name] = bytes.subarray(start, start + size);
+        return {part, files, bytes};
+      }
+    }
+    throw Error('Выберите исходный ZIP Cannon Fodder, Cannon Fodder 2 или CF_ENG.DAT первой части.');
+  }
+
+  function legacy(bytes) {
+    return {part: 1, files: {'CF_ENG.DAT': bytes}};
+  }
+
   function refreshLaunch() {
-    const available = !!gameBytes;
-    retailButton.hidden = !available;
-    retailButton.classList.toggle('primary', available);
-    demoButton.classList.toggle('primary', !available);
-    importButton.hidden = available;
-    byId('hint').textContent = available
-      ? 'Полная кампания готова. 24 миссии, 72 этапа.'
-      : 'Для полной кампании выберите CF_ENG.DAT из первой Cannon Fodder.';
+    byId('banner').hidden = games.size > 0;
+    retailButton.hidden = !games.has(1);
+    sequel.hidden = !games.has(2);
+    if (games.has(2)) {
+      if (titleURL) URL.revokeObjectURL(titleURL);
+      titleURL = URL.createObjectURL(new Blob([games.get(2).files['title.png']], {type: 'image/png'}));
+      byId('second-logo').src = titleURL;
+    }
+    for (const part of [1, 2]) {
+      const button = byId('export' + part);
+      const bytes = games.get(part)?.bytes;
+      button.hidden = !bytes;
+      if (!bytes) continue;
+      const name = CFPackages[part].name + '.zip';
+      const file = new File([bytes], name, {type: 'application/zip'});
+      const share = !android && navigator.share && navigator.canShare?.({files: [file]});
+      button.textContent = (share ? 'Поделиться ' : 'Скачать ') + name;
+      button.onclick = async () => {
+        if (share) {
+          try { await navigator.share({files: [file]}); return; }
+          catch (e) { if (e.name === 'AbortError') return; }
+        }
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(file);
+        a.download = name;
+        document.body.append(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+      };
+    }
+    demoButton.hidden = games.size > 0;
+    importButton.textContent = games.size === 1 ? 'Добавить вторую игру' : 'Добавить игру из ZIP';
+    importButton.hidden = games.size === 2;
+    byId('hint').hidden = games.size > 0;
   }
 
   function lock(value) {
     locked = value;
-    [retailButton, importButton, demoButton].forEach(button => { button.disabled = value; });
+    [retailButton, sequel, importButton, demoButton].forEach(button => { button.disabled = value; });
   }
 
   async function openLinkedCampaign(token) {
@@ -92,57 +146,78 @@
   async function prepare() {
     lock(true);
     const linked = location.hash.startsWith('#play=');
-    let autoStart = false;
+    let launch = 0;
+    status.textContent = '';
     try {
       if (linked) {
         status.textContent = 'Загрузка полной кампании…';
-        try {
-          gameBytes = await openLinkedCampaign(location.hash.slice('#play='.length));
-        } catch (error) {
-          if (error instanceof TypeError) throw Error('Не удалось скачать кампанию. Проверьте соединение и обновите страницу.');
-          throw error;
-        }
-        autoStart = true;
+        games.set(1, legacy(await openLinkedCampaign(location.hash.slice(6))));
+        launch = 1;
       } else {
-        try { gameBytes = await storedData('dos-cd'); } catch { /* Manual import still works. */ }
-        if (!gameBytes && location.hostname === '127.0.0.1' && new URLSearchParams(location.search).has('local')) {
-          const response = await fetch('./_original', {cache: 'no-store'});
-          if (response.ok) gameBytes = await verifiedBytes(await response.blob());
+        for (const part of [1, 2]) {
+          try {
+            const bytes = await storedData(packageKey(part));
+            if (bytes) games.set(part, await readPackage(bytes));
+          } catch { status.textContent = 'Не удалось прочитать архив. Выберите его ещё раз.'; }
         }
-        status.textContent = '';
+        if (!games.has(1)) {
+          const dat = await storedData('dos-cd').catch(() => null);
+          if (dat) games.set(1, legacy(await verifiedBytes(new Blob([dat]))));
+        }
+        if (!games.has(1) && location.hostname === '127.0.0.1' && params.has('local')) {
+          const response = await fetch('./_original', {cache: 'no-store'});
+          if (response.ok) games.set(1, legacy(await verifiedBytes(await response.blob())));
+        }
+        if (games.size === 1 && !params.has('manage') && !params.has('local') && !status.textContent)
+          launch = games.keys().next().value;
       }
     } catch (error) { status.textContent = error.message; }
     refreshLaunch();
     lock(false);
-    if (autoStart) start(true);
+    if (launch) start(launch);
     document.documentElement.classList.remove('booting');
   }
 
-  async function importGame(file) {
-    if (!file || locked) return;
+  async function importGames(files) {
+    if (!files.length || locked) return;
     lock(true);
-    status.textContent = 'Проверяем файл игры…';
+    status.textContent = 'Проверяем файлы игры…';
+    let launch = 0;
     try {
-      gameBytes = await verifiedBytes(file);
-      try { await storedData('dos-cd', gameBytes); }
-      catch { storageWarning = 'Браузер не сохранил файл. При следующем запуске потребуется выбрать его снова.'; }
+      if (files.length > 2) throw Error('Выберите один или два архива.');
+      const pending = [];
+      for (const file of files) {
+        if (file.size === 1204791) pending.push(legacy(await verifiedBytes(file)));
+        else {
+          if (file.size > 2000000) throw Error('Нужен ZIP игры или CF_ENG.DAT первой части.');
+          pending.push(await readPackage(new Uint8Array(await file.arrayBuffer())));
+        }
+      }
+      if (new Set(pending.map(game => game.part)).size !== pending.length)
+        throw Error('Вы выбрали одну игру дважды.');
+      for (const game of pending) {
+        try {
+          if (game.bytes) await storedData(packageKey(game.part), game.bytes);
+          else await storedData('dos-cd', game.files['CF_ENG.DAT']);
+        } catch { storageWarning = 'Браузер не сохранил игру. При следующем запуске выберите файл снова.'; }
+        games.set(game.part, game);
+      }
+      navigator.storage?.persist?.().catch(() => {});
       refreshLaunch();
       status.textContent = storageWarning;
-      lock(false);
-      start(true);
-    } catch (error) {
-      status.textContent = error.message;
-      lock(false);
-      fileInput.value = '';
-    }
+      if (games.size === 1) launch = pending[0].part;
+    } catch (error) { status.textContent = error.message; }
+    fileInput.value = '';
+    lock(false);
+    if (launch) start(launch);
   }
 
   function fail(message) {
     gameStatus.textContent = message + ' Вернитесь к запуску и повторите попытку.';
   }
 
-  function start(retail) {
-    if (locked || started || (retail && !gameBytes)) return;
+  function start(part) {
+    if (locked || started || (part && !games.has(part))) return;
     started = true;
     byId('launcher').hidden = true;
     byId('player').hidden = false;
@@ -150,16 +225,18 @@
     canvas.focus();
     if (window.CFText) window.CFText.language = language.value;
     const args = ['--window', '--window-scale', '1', '--pc', '--alternate-mouse',
-      '--campaign', retail ? 'Cannon Fodder' : 'PC Format'];
+      '--columns', '37', '--rows', '34',
+      '--campaign', part ? CFPackages[part].name : 'PC Format'];
     if (!byId('intro').checked) args.push('--skipintro');
     window.Module = {
-      canvas, arguments: args,
-      locateFile: name => new URL('engine/' + name, document.baseURI).href,
+      canvas, gameId: part, arguments: args,
+      locateFile: name => new URL('engine/' + name + '?v=3', document.baseURI).href,
       preRun: [function (mod) {
-        if (retail) {
-          mod.FS.mkdirTree('/Data/Dos_CD');
-          mod.FS.writeFile('/Data/Dos_CD/CF_ENG.DAT', gameBytes);
-        }
+        if (!part) return;
+        const base = part === 1 ? '/Data/Dos_CD' : '/Data/Dos2_CD';
+        mod.FS.mkdirTree(base);
+        for (const [name, bytes] of Object.entries(games.get(part).files))
+          if (name !== 'title.png') mod.FS.writeFile(base + '/' + name, bytes);
       }],
       print: line => console.info(line),
       printErr: line => console.warn(line),
@@ -174,7 +251,7 @@
       onAbort(reason) { console.error(reason); fail('Движок остановился.'); }
     };
     const script = document.createElement('script');
-    script.src = 'engine/OpenFodder.js';
+    script.src = 'engine/OpenFodder.js?v=3';
     script.onerror = () => fail('Не удалось загрузить движок.');
     document.body.append(script);
   }
@@ -183,22 +260,22 @@
   try { byId('intro').checked = localStorage.getItem('cf-intro') === 'on'; } catch { }
   byId('intro').onchange = () => { try { localStorage.setItem('cf-intro', byId('intro').checked ? 'on' : 'off'); } catch { } };
   language.onchange = () => { try { localStorage.setItem('cf-language', language.value); } catch { } };
-  demoButton.onclick = () => start(false);
-  retailButton.onclick = () => start(true);
+  demoButton.onclick = () => start(0);
+  retailButton.onclick = () => start(1);
+  sequel.onclick = () => start(2);
   importButton.onclick = () => fileInput.click();
-  fileInput.onchange = () => importGame(fileInput.files[0]);
+  fileInput.onchange = () => importGames(Array.from(fileInput.files));
   const back = byId('back');
   let exitTimer;
   back.onclick = () => {
     if (exitTimer || gameStatus.textContent) {
-      if (location.hash.startsWith('#play=')) history.replaceState(null, '', location.pathname + location.search);
-      location.reload();
+      location.replace(location.pathname + '?manage');
       return;
     }
-    back.textContent = 'Подтвердить выход';
+    back.textContent = 'Выйти без сохранения?';
     back.setAttribute('aria-label', 'Подтвердить выход без сохранения');
     exitTimer = setTimeout(() => {
-      back.textContent = 'К запуску';
+      back.textContent = 'К выбору игр';
       back.removeAttribute('aria-label');
       exitTimer = undefined;
     }, 3500);
@@ -224,5 +301,21 @@
   new MutationObserver(() => {
     if (canvas.width && canvas.height) canvas.style.setProperty('--ratio', canvas.width / canvas.height);
   }).observe(canvas, {attributes: true, attributeFilter: ['width','height']});
+  window.addEventListener('beforeinstallprompt', e => {
+    e.preventDefault();
+    installEvent = e;
+    byId('install').hidden = false;
+  });
+  byId('install').onclick = async () => {
+    if (installEvent) await installEvent.prompt();
+    byId('install').hidden = true;
+    installEvent = null;
+  };
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('./sw.js', {updateViaCache: 'none'})
+      .then(() => navigator.serviceWorker.ready)
+      .then(() => { byId('offline').textContent = 'Оболочка доступна без сети'; })
+      .catch(() => { byId('offline').textContent = 'Для запуска может потребоваться сеть'; });
+  }
   prepare();
 })();

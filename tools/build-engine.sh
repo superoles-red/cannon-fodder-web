@@ -31,6 +31,16 @@ cmake --build "$build" --parallel "${CMAKE_BUILD_PARALLEL_LEVEL:-6}"
 dest="$project/web/engine"
 mkdir -p "$dest/licenses"
 cp "$src"/RunE/OpenFodder.{js,wasm,data} "$dest/"
+# Do not put the builder's absolute path into the preload dependency key.
+python3 - "$dest/OpenFodder.js" <<'PYTHON'
+from pathlib import Path
+import re, sys
+path = Path(sys.argv[1])
+loader = path.read_text()
+match = re.search(r'PACKAGE_NAME="([^"]+/OpenFodder[.]data)"', loader)
+if match:
+    path.write_text(loader.replace(match.group(1), "OpenFodder.data"))
+PYTHON
 cp "$src"/COPYING* "$dest/licenses/"
 cp "$build"/web-licenses/*.txt "$dest/licenses/"
 emroot="$(em-config EMSCRIPTEN_ROOT)"

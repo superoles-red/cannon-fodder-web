@@ -7,3 +7,7 @@ node_modules/
 
 .build/
 __pycache__/
+
+*.zip
+*.SMP
+*.AMF

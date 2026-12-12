@@ -1,0 +1,317 @@
+diff --git a/Source/Fodder.cpp b/Source/Fodder.cpp
+index ed8ea1c..cb7cc23 100644
+--- a/Source/Fodder.cpp
++++ b/Source/Fodder.cpp
+@@ -21,6 +21,9 @@
+  */
+ 
+ #include "stdafx.hpp"
++#ifdef __EMSCRIPTEN__
++#include <emscripten.h>
++#endif
+ #include "FileSystem.hpp"
+ 
+ #include "Setup/ColdStart.hpp"
+@@ -551,6 +554,9 @@ int16 cFodder::Phase_Cycle()
+ void cFodder::Phase_Paused()
+ {
+     Draw_Phase_Paused();
++#ifdef __EMSCRIPTEN__
++    EM_ASM({ if (globalThis.CFPad) CFPad.pause(true); });
++#endif
+ 
+     while (mPhase_Paused)
+     {
+@@ -571,6 +577,9 @@ void cFodder::Phase_Paused()
+     }
+ 
+     mGraphics->PaletteSet();
++#ifdef __EMSCRIPTEN__
++    EM_ASM({ if (globalThis.CFPad) CFPad.pause(false); });
++#endif
+     mSurface->palette_SetFromNew();
+     mSurface->surfaceSetToPalette();
+ 
+@@ -711,6 +720,9 @@ int16 cFodder::Phase_Loop()
+         }
+     }
+ 
++#ifdef __EMSCRIPTEN__
++    EM_ASM({ if (globalThis.CFPad) CFPad.end(); });
++#endif
+     return result;
+ }
+ 
+@@ -805,6 +817,27 @@ void cFodder::Interrupt_Redraw()
+                 }
+                 Sprites_Draw();
+                 mGraphics->Sidebar_Copy_To_Surface(0, mSurface);
++#ifdef __EMSCRIPTEN__
++                // Hand the phone UI the same palette-indexed panel the PC renderer
++                // just drew. No GPU readback and no duplicated artwork.
++                const bool leader = mSquad_Leader && mSquad_Leader != INVALID_SPRITE_PTR;
++                const int team = mSquad_Selected >= 0 && mSquad_Selected < 3 ? mSquad_Selected : 0;
++                const int info[] = { getCameraHeight(),
++                   getMapVisibleWidthPixels(), getMapVisibleHeightPixels(),
++                   (mCameraX >> 16) - 16 * getMapVisibleOriginX(),
++                   (mCameraY >> 16) - 16 * getMapVisibleOriginY(),
++                   leader ? mSquad_Leader->mPosX - (mCameraX >> 16) + 8 : -1,
++                   leader ? mSquad_Leader->mPosY - (mCameraY >> 16) - 10 : -1,
++                   mSquad_Selected, mSquad_Grenades[team], mSquad_Rockets[team],
++                   word_3AC2D[0], word_3AC2D[1], word_3AC2D[2],
++                   mSquads_TroopCount[0], mSquads_TroopCount[1], mSquads_TroopCount[2],
++                   mGUI_Sidebar_MapButton_Prepared && leader && !mPhase_Finished,
++                   mSquad_CurrentWeapon[team], mInput_Enabled && !mPhase_Finished };
++                EM_ASM({
++                    if (globalThis.CFPad)
++                        CFPad.frame(HEAPU8, $0, $1, ...HEAP32.subarray($2 >> 2, ($2 >> 2) + $3));
++                }, mSidebar_Screen_Buffer, mSurface->webPalette(), info, sizeof(info) / sizeof(int));
++#endif
+                 Mouse_DrawCursor();
+             }
+         }
+@@ -2160,6 +2193,9 @@ void cFodder::Phase_Map_Overview_Show()
+     mGraphics->PaletteSetOverview();
+     mSurfaceMapOverview->Save();
+     mGraphics->SetImage(mSurfaceMapOverview);
++#ifdef __EMSCRIPTEN__
++    EM_ASM({ if (globalThis.CFPad) CFPad.overview(true); });
++#endif
+ 
+     do
+     {
+@@ -2190,6 +2226,9 @@ void cFodder::Phase_Map_Overview_Show()
+ 
+     mSurfaceMapOverview->Restore();
+     mGraphics->SetImageOriginal();
++#ifdef __EMSCRIPTEN__
++    EM_ASM({ if (globalThis.CFPad) CFPad.overview(false); });
++#endif
+ 
+     mPhase_Aborted = false;
+     mPhase_Paused = false;
+diff --git a/Source/Mouse.cpp b/Source/Mouse.cpp
+index b560530..332a43c 100644
+--- a/Source/Mouse.cpp
++++ b/Source/Mouse.cpp
+@@ -21,6 +21,9 @@
+  */
+ 
+ #include "stdafx.hpp"
++#ifdef __EMSCRIPTEN__
++#include <emscripten.h>
++#endif
+ 
+ const int16 MOUSE_POSITION_X_ADJUST = -32;
+ const int16 MOUSE_POSITION_Y_ADJUST = 4;
+@@ -89,8 +92,19 @@ void cFodder::Mouse_Cursor_Handle() {
+     };
+ 
+     if (mStartParams->mMouseAlternative) {
++#ifdef __EMSCRIPTEN__
++        // Menu surfaces can be 320x200 inside a non-integral custom window.
++        // Preserve fractional SDL scaling, particularly the two save buttons.
++        const cDimension size = mWindow->GetScreenSize();
++        const cDimension window = mWindow->GetWindowSize();
++        if (window.getWidth() && window.getHeight()) {
++            mInputMouseX = (int(mMouse_EventLastPosition.mX) * int(size.getWidth()) / int(window.getWidth())) + MOUSE_POSITION_X_ADJUST;
++            mInputMouseY = (int(mMouse_EventLastPosition.mY) * int(size.getHeight()) / int(window.getHeight())) + MOUSE_POSITION_Y_ADJUST;
++        }
++#else
+         mInputMouseX = (mMouse_EventLastPosition.mX / scale.getWidth()) + MOUSE_POSITION_X_ADJUST;
+         mInputMouseY = (mMouse_EventLastPosition.mY / scale.getHeight()) + MOUSE_POSITION_Y_ADJUST;
++#endif
+         return;
+     }
+ 
+@@ -205,6 +219,18 @@ void cFodder::Mouse_ReadInputs() {
+     if (mParams->mDemoRecord && !mParams->mDemoPlayback)
+         mGame_Data.mDemoRecorded.AddState(mGame_Data.mDemoRecorded.mTick, cStateRecorded{ mInputMouseX, mInputMouseY, mMouseButtonStatus });
+ 
++#ifdef __EMSCRIPTEN__
++    // Sample touch orders at the same rate as the original button toggles.
++    // Native desktop input and all non-mission screens keep their SDL path.
++    if (mPhase_In_Progress && !mPhase_ShowMapOverview && mInput_Enabled) {
++        const int sample = EM_ASM_INT({ return globalThis.CFPad ? CFPad.poll() : -1; });
++        if (sample >= 0) {
++            mInputMouseX = (sample & 1023) + MOUSE_POSITION_X_ADJUST;
++            mInputMouseY = ((sample >> 10) & 1023) + MOUSE_POSITION_Y_ADJUST;
++            mMouseButtonStatus = (sample >> 20) & 3;
++        }
++    }
++#endif
+     Mouse_UpdateButtons();
+ 
+     int16 Data4 = mInputMouseX;
+@@ -297,6 +323,10 @@ void cFodder::Mouse_DrawCursor() {
+         mMouseSpriteNew = -1;
+     }
+ 
++#ifdef __EMSCRIPTEN__
++    if (EM_ASM_INT({ return globalThis.CFPad && CFPad.touch ? 1 : 0; }))
++        return;
++#endif
+     if (mGraphics)
+         mGraphics->Mouse_DrawCursor();
+ }
+diff --git a/Source/Recruits.cpp b/Source/Recruits.cpp
+index 63fdd3c..78c5b6d 100644
+--- a/Source/Recruits.cpp
++++ b/Source/Recruits.cpp
+@@ -21,6 +21,9 @@
+  */
+ 
+ #include "stdafx.hpp"
++#ifdef __EMSCRIPTEN__
++#include <emscripten.h>
++#endif
+ 
+ const struct sRecruit mRecruits[] = {
+     //{ "SEGRA ", 2, -1, 4 },
+@@ -2193,16 +2196,19 @@ bool cFodder::Recruit_Check_Buttons_SaveLoad()
+     mRecruit_Button_Load_Pressed = 0;
+     mRecruit_Button_Save_Pressed = 0;
+ 
+-    if (mMouseX <= -16 && mMouseY <= 26)
++    int pad = 0;
++#ifdef __EMSCRIPTEN__
++    // Give the two original floppy icons finger-sized hit areas.
++    pad = EM_ASM_INT({ return globalThis.CFPad && CFPad.touch ? 20 : 0; });
++#endif
++    if (mMouseX <= -16 + pad && mMouseY <= 26 + pad)
+     {
+         mRecruit_Button_Load_Pressed = -1;
+         return true;
+     }
+ 
+-    if (mMouseX >= 0x10F)
++    if (mMouseX >= 0x10F - pad && mMouseY <= 26 + pad)
+     {
+-        if (mMouseY > 0x1A)
+-            return true;
+ 
+         if (mMission_Save_Blocked[mGame_Data.mMission_Number - 1])
+             return false;
+diff --git a/Source/Sprites/Sprite_Effects.cpp b/Source/Sprites/Sprite_Effects.cpp
+index 7cd2bed..bc5089b 100644
+--- a/Source/Sprites/Sprite_Effects.cpp
++++ b/Source/Sprites/Sprite_Effects.cpp
+@@ -21,6 +21,19 @@
+  */
+ 
+ #include "stdafx.hpp"
++#ifdef __EMSCRIPTEN__
++#include <emscripten.h>
++#endif
++
++// The mission-result banners are original sprites. Animate them into the
++// visible viewport, including on maps smaller than the SDL drawing surface.
++static int16 bannerCenter(int axis, int16 fallback) {
++#ifdef __EMSCRIPTEN__
++    return EM_ASM_INT({ return globalThis.CFPad ? CFPad.center($0, $1) : $1; }, axis, fallback);
++#else
++    return fallback;
++#endif
++}
+ 
+ int16 cFodder::Sprite_Create_RandomExplosion() {
+     int16 Data0 = 1;
+@@ -318,11 +331,11 @@ void cFodder::Sprite_Handle_GroundHole(sSprite* pSprite) {
+ 
+ void cFodder::Sprite_Handle_Text_Complete(sSprite* pSprite) {
+     pSprite->mPosX = mMapTile_TargetX >> 16;
+-    pSprite->mPosX += (getCameraWidth() / 2) - 65;
++    pSprite->mPosX += (bannerCenter(0, getCameraWidth() / 2)) - 65;
+     pSprite->mPosY -= 0x20;
+ 
+     int16 Data0 = mMapTile_TargetY >> 16;
+-    Data0 += getCameraHeight() / 2 + 7;
++    Data0 += bannerCenter(1, getCameraHeight() / 2) + 7;
+ 
+     if (Data0 < pSprite->mPosY)
+         return;
+@@ -332,11 +345,11 @@ void cFodder::Sprite_Handle_Text_Complete(sSprite* pSprite) {
+ 
+ void cFodder::Sprite_Handle_Text_Mission(sSprite* pSprite) {
+     pSprite->mPosX = mMapTile_TargetX >> 16;
+-    pSprite->mPosX += (getCameraWidth() / 2) - 50;
++    pSprite->mPosX += (bannerCenter(0, getCameraWidth() / 2)) - 50;
+     pSprite->mPosY -= 0x20;
+ 
+     int16 Data0 = mMapTile_TargetY >> 16;
+-    Data0 += (getCameraHeight() / 2 - 13);
++    Data0 += (bannerCenter(1, getCameraHeight() / 2) - 13);
+ 
+     if (Data0 < pSprite->mPosY)
+         return;
+@@ -346,12 +359,12 @@ void cFodder::Sprite_Handle_Text_Mission(sSprite* pSprite) {
+ 
+ void cFodder::Sprite_Handle_Text_Phase(sSprite* pSprite) {
+     pSprite->mPosX = mMapTile_TargetX >> 16;
+-    pSprite->mPosX += (getCameraWidth() / 2) - 41;
++    pSprite->mPosX += (bannerCenter(0, getCameraWidth() / 2)) - 41;
+ 
+     pSprite->mPosY -= 0x20;
+ 
+     int16 Data0 = mMapTile_TargetY >> 16;
+-    Data0 += (getCameraHeight() / 2 - 13);
++    Data0 += (bannerCenter(1, getCameraHeight() / 2) - 13);
+ 
+     if (Data0 < pSprite->mPosY)
+         return;
+@@ -362,11 +375,11 @@ void cFodder::Sprite_Handle_Text_Phase(sSprite* pSprite) {
+ void cFodder::Sprite_Handle_Text_GameOver(sSprite* pSprite) {
+ 
+     pSprite->mPosX = mMapTile_TargetX >> 16;
+-    pSprite->mPosX += 0x5B;
++    pSprite->mPosX += bannerCenter(0, 136) - 45;
+     pSprite->mPosY -= 0x20;
+ 
+     int16 Data0 = mMapTile_TargetY >> 16;
+-    Data0 += 0x77;
++    Data0 += bannerCenter(1, 119);
+ 
+     if (Data0 < pSprite->mPosY)
+         return;
+@@ -527,11 +540,11 @@ void cFodder::Sprite_Handle_Smoke(sSprite* pSprite) {
+ 
+ void cFodder::Sprite_Handle_Text_Try(sSprite* pSprite) {
+     pSprite->mPosX = mMapTile_TargetX >> 16;
+-    pSprite->mPosX += (getCameraWidth() / 2) - 23;
++    pSprite->mPosX += (bannerCenter(0, getCameraWidth() / 2)) - 23;
+     pSprite->mPosY -= 0x20;
+ 
+     int16 Data0 = mMapTile_TargetY >> 16;
+-    Data0 += (getCameraHeight() / 2 - 13);
++    Data0 += (bannerCenter(1, getCameraHeight() / 2) - 13);
+ 
+     if (Data0 < pSprite->mPosY)
+         return;
+@@ -541,11 +554,11 @@ void cFodder::Sprite_Handle_Text_Try(sSprite* pSprite) {
+ 
+ void cFodder::Sprite_Handle_Text_Again(sSprite* pSprite) {
+     pSprite->mPosX = mMapTile_TargetX >> 16;
+-    pSprite->mPosX += (getCameraWidth() / 2) - 49;
++    pSprite->mPosX += (bannerCenter(0, getCameraWidth() / 2)) - 49;
+     pSprite->mPosY -= 0x20;
+ 
+     int16 Data0 = mMapTile_TargetY >> 16;
+-    Data0 += getCameraHeight() / 2 + 5;
++    Data0 += bannerCenter(1, getCameraHeight() / 2) + 5;
+ 
+     if (Data0 < pSprite->mPosY)
+         return;
+diff --git a/Source/Surface.hpp b/Source/Surface.hpp
+index 8db5c32..69680e9 100644
+--- a/Source/Surface.hpp
++++ b/Source/Surface.hpp
+@@ -68,6 +68,9 @@ protected:
+ 	
+ 
+ public:
++#ifdef __EMSCRIPTEN__
++    const uint32* webPalette() const { return mPaletteSDL; }
++#endif
+ 	void			surfaceSetToPalette();
+ 	void			surfaceSetToPaletteNew();
+ 					cSurface( size_t pWidth, size_t pHeight );

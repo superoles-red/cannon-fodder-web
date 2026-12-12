@@ -1,4 +1,4 @@
-// Usage: node tools/smoke.cjs URL chromium|webkit|firefox desktop|touch [CF_ENG.DAT|--direct]
+// Usage: node tools/smoke.cjs URL chromium|webkit|firefox desktop|touch [CF_ENG.DAT|campaign.zip|--direct]
 // For --direct, pipe the key, #play fragment, or complete play URL through stdin.
 // Install playwright and its browser first, or set PLAYWRIGHT_MODULE to an installed copy.
 const assert = require('node:assert/strict');
@@ -50,6 +50,7 @@ async function run() {
   const base = new URL(url);
   assert(!base.hash, 'Pass the public URL as the argument. Use stdin for the private play link.');
   const secret = direct ? await privateKeyFromStdin() : '';
+  const sequel = dat && /2[.]zip$/i.test(dat);
   const mobile = input === 'touch';
   const output = await fs.mkdtemp(path.join(os.tmpdir(), 'cannon-fodder-smoke-'));
   const browser = await browsers[engine].launch();
@@ -138,56 +139,78 @@ async function run() {
     await page.waitForTimeout(300);
     await canvas.screenshot({path: path.join(output,'briefing.png')});
     for (let i = 0; i < 15; i++) {
+      if (await page.evaluate(() => !!CFPad.state?.enabled)) break;
       await tap(.50,.95);
-      await page.waitForTimeout(400);
-      await page.locator('#menu-key').click();
-      await page.waitForTimeout(180);
-      if (await page.evaluate(() => renderedLabels.has('GAME PAUSED'))) break;
+      await page.waitForTimeout(430);
     }
-    assert(await page.evaluate(() => renderedLabels.has('GAME PAUSED')), 'Did not reach and pause the playable mission');
-    await canvas.screenshot({path: path.join(output,'pause.png')});
+    await page.waitForFunction(() => !!CFPad.state?.enabled, undefined, {timeout:5000});
+    if (dat || direct) {
+      const id = sequel ? 2 : 1;
+      const data = await page.evaluate(() => {
+        const name = Module.arguments[Module.arguments.indexOf('--campaign') + 1];
+        const missions = JSON.parse(Module.FS.readFile('/Campaigns/' + name + '.ofc', {encoding:'utf8'})).Missions;
+        const labels = missions.flatMap(m => [m.Name,...m.Phases.flatMap(p => [p.Name,...p.Objectives])]);
+        return [Module.gameId, missions.length, missions.flatMap(m => m.Phases).length,
+          [...new Set(labels.filter(label => CFText.translate(label) == null))]];
+      });
+      assert.deepEqual(data,[id,24,72,[]]);
+    }
     await page.locator('#menu-key').click();
-    await page.waitForTimeout(300);
-
-    await page.evaluate(() => {
-      const sdl = Module.SDL3;
-      const forward = sdl.makePointerEventCStruct;
-      window.nativeInput = [];
-      sdl.makePointerEventCStruct = function(left, top, event) {
-        if (event.pointerType === 'mouse') nativeInput.push([event.type, event.button, event.buttons]);
-        return forward.call(this, left, top, event);
-      };
-    });
-    await tap(.6,.55);
-    await page.waitForTimeout(200);
-    if (mobile) {
-      await page.locator('#fire-toggle').tap();
-      assert.equal(await page.locator('#fire-toggle').getAttribute('aria-pressed'),'true');
-      if (engine === 'chromium') {
-        const devtools = await context.newCDPSession(page);
-        const first = {...await point(.73,.43), id:1}, second = {...await point(.63,.65), id:2};
-        const touch = (type, touchPoints) => devtools.send('Input.dispatchTouchEvent', {type,touchPoints});
-        await touch('touchStart',[first]);
-        await page.waitForTimeout(220);
-        await touch('touchStart',[first,second]);
-        await page.waitForTimeout(120);
-        await touch('touchEnd',[]);
-        await devtools.detach();
-      } else {
-        await tap(.73,.43);
-      }
-    } else {
-      const {x,y} = await point(.73,.43);
-      await page.mouse.move(x,y); await page.mouse.down({button:'right'});
-      await page.waitForTimeout(220); await page.mouse.up({button:'right'});
-    }
+    await page.locator('#resume').waitFor({state:'visible',timeout:5000});
+    await page.screenshot({path:path.join(output,'pause.png')});
+    await page.locator('#resume').click();
+    await page.locator('#shade').waitFor({state:'hidden',timeout:5000});
     await page.waitForTimeout(350);
-    const events = await page.evaluate(() => nativeInput);
-    assert(events.some(e => e[1] === 0 && e[2] === 1), 'SDL did not receive move');
-    assert(events.some(e => e[1] === 2 && e[2] === 2), 'SDL did not receive fire');
-    assert(events.some(e => e[1] === 2 && e[2] === 0), 'SDL did not receive fire release');
-    if (mobile && engine === 'chromium') assert(events.some(e => e[1] === 0 && e[2] === 3), 'SDL did not receive special weapon');
-    const png = await canvas.screenshot({path: path.join(output,'mission.png')});
+    const png = await page.screenshot({path:path.join(output,'mission.png')});
+    if (mobile) {
+      await page.locator('#squad').tap();
+      await page.waitForTimeout(180);
+      await page.screenshot({path:path.join(output,'roster.png')});
+      await page.locator('#squad').tap();
+      await page.evaluate(() => {
+        window.samples = [];
+        const poll = CFPad.poll;
+        CFPad.poll = () => {
+          const p = poll();
+          if (p >= 0) samples.push([p >> 20, p & 1023, (p >> 10) & 1023]);
+          return p;
+        };
+      });
+      await page.touchscreen.tap(400,230);
+      await page.waitForTimeout(230);
+      assert(await page.evaluate(() => samples.some(s => s[0] === 1)), 'tap');
+      await page.evaluate(() => { samples.length = 0; });
+      if (engine === 'chromium') {
+        const cdp = await context.newCDPSession(page);
+        const touch = (type, x) => cdp.send('Input.dispatchTouchEvent', {
+          type, touchPoints: x ? [{x, y:158}] : []
+        });
+        await touch('touchStart',385);
+        await touch('touchMove',490);
+        await touch('touchEnd');
+        await page.waitForTimeout(220);
+        assert(await page.evaluate(() => !samples.some(s => s[0])), 'quick swipe fired an order');
+        await touch('touchStart',385);
+        await page.waitForTimeout(330);
+        await touch('touchMove',480);
+        await page.waitForTimeout(220);
+        await touch('touchEnd');
+        await page.waitForTimeout(200);
+        await cdp.detach();
+        const samples = await page.evaluate(() => window.samples);
+        assert(samples.some(s => s[0] === 2) && !samples.some(s => s[0] === 1), 'hold fired a move');
+        assert(new Set(samples.filter(s => s[0] === 2).map(s => s[1])).size > 1, 'aim did not move');
+        assert.equal(samples.at(-1)[0],0,'stuck shooting');
+      }
+      await page.setViewportSize({width:390,height:844});
+      await page.waitForTimeout(250);
+      await page.screenshot({path:path.join(output,'portrait.png')});
+    } else {
+      await page.mouse.move(450,315);
+      await page.mouse.down({button:'right'});
+      await page.waitForTimeout(220);
+      await page.mouse.up({button:'right'});
+    }
     const colors = await page.evaluate(async encoded => {
       const img = new Image();
       img.src = 'data:image/png;base64,' + encoded;
@@ -201,8 +224,17 @@ async function run() {
     },png.toString('base64'));
     assert(colors > 32, 'Mission screenshot is blank or lacks game graphics (' + colors + ' colors)');
     if (dat) {
+      await page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
+      // WebKit's automation offline switch blocks even service worker
+      // navigations. Exercise its cache and controlled reload here and
+      // separately test cold starts with the HTTP server shut down.
+      assert(await page.evaluate(async () => !!navigator.serviceWorker.controller &&
+        !!await caches.match(new URL('./engine/OpenFodder.wasm?v=3', location.href))));
+      if (engine !== 'webkit') await context.setOffline(true);
       await page.reload();
-      await page.locator('#retail').waitFor({state:'visible'});
+      await page.waitForFunction(() => !!window.Module?.SDL3?.makePointerEventCStruct, undefined, {timeout:15000});
+      assert.equal(await page.evaluate(() => Module.gameId),sequel ? 2 : 1);
+      if (engine !== 'webkit') await context.setOffline(false);
     }
     if (direct) {
       // Routing disables Playwright's HTTP cache. Block the file to prove the

@@ -1,0 +1,3 @@
+# A unified diff uses a leading space on context lines, even blank ones.
+engine/*.patch whitespace=-blank-at-eol,-space-before-tab
+web/engine/*.data binary

@@ -1,4 +1,4 @@
-"""Stage only CF1 browser runtime files from pinned Open Fodder submodules."""
+"""Stage only browser runtime files from pinned Open Fodder submodules."""
 from pathlib import Path
 import hashlib
 import json
@@ -10,6 +10,7 @@ files = {
     "Data/PCFormat/CANNON2.DAT": source / "Data/PCFormat/CANNON2.DAT",
     "Campaigns/PC Format.ofc": source / "Campaigns/PC Format.ofc",
     "Campaigns/Cannon Fodder.ofc": source / "Campaigns/Cannon Fodder.ofc",
+    "Campaigns/Cannon Fodder 2.ofc": source / "Campaigns/Cannon Fodder 2.ofc",
     "openfodder.ini": Path(__file__).with_name("openfodder.ini"),
 }
 # Open Fodder supplies the CF1 RJP sound bank alongside its DOS backend.

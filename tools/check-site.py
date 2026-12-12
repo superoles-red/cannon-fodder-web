@@ -1,4 +1,4 @@
-"""Validate the static entry point and the published CF1 asset manifest."""
+"""Validate the static entry point and the published asset manifest for both campaigns."""
 from hashlib import sha256
 from html.parser import HTMLParser
 from pathlib import Path
@@ -18,15 +18,20 @@ class LocalFiles(HTMLParser):
 LocalFiles().feed((WEB / 'index.html').read_text())
 engine = WEB / 'engine'
 assert (engine / 'OpenFodder.wasm').read_bytes()[:8] == b'\0asm\1\0\0\0'
-for name in ('title.png', 'briefing-frame.png'):
+for name in ('title.png', 'briefing-frame.png', 'icon-192.png', 'icon-512.png'):
     assert (WEB / name).read_bytes().startswith(b'\x89PNG'), f'Missing original artwork {name}'
 loader = (engine / 'OpenFodder.js').read_text()
 assets = (engine / 'OpenFodder.data').read_bytes()
-for name in ('CFCOVER.DAT', 'CANNON2.DAT', 'Cannon Fodder.ofc', 'PC Format.ofc'):
+for name in ('CFCOVER.DAT', 'CANNON2.DAT', 'Cannon Fodder.ofc', 'Cannon Fodder 2.ofc', 'PC Format.ofc'):
     assert name in loader, f'Missing demo or campaign manifest entry {name}'
 assert 'CF_ENG.DAT' not in loader, 'Retail archive included in preload manifest'
 assert b'\x6f\x15\x00\x00\x09INT26.VOC' not in assets, 'Retail archive embedded in demo package'
-assert not any(p.name.lower() == 'cf_eng.dat' or p.suffix.lower() == '.exe' for p in WEB.rglob('*'))
+assert not any(p.name.lower() == 'cf_eng.dat' or p.suffix.lower() in ('.exe', '.zip', '.smp', '.amf') for p in WEB.rglob('*'))
+assert 'CFPad.frame' in loader and 'CFPad.poll' in loader, 'Browser bridge missing'
+assert '/Users/' not in loader and '/private/tmp/' not in loader, 'Absolute build path'
+worker = (WEB / 'sw.js').read_text()
+for item in re.findall(r"'([^']+[.](?:png|css|js|html|wasm|data|webmanifest)(?:[?]v=\d+)?)'", worker):
+    assert (WEB / urlsplit(item).path).is_file(), f'Missing offline resource {item}'
 packages = list((WEB / 'campaigns').iterdir())
 assert packages, 'Missing direct-play package'
 for packet in packages:
