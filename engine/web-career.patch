@@ -1,0 +1,383 @@
+diff --git a/Source/Briefing.cpp b/Source/Briefing.cpp
+index c7b6d96..dd204c1 100644
+--- a/Source/Briefing.cpp
++++ b/Source/Briefing.cpp
+@@ -266,6 +266,8 @@ void cFodder::Briefing_Show_Ready() {
+     Briefing_Draw_Phase();
+     Briefing_Draw_With();
+ #ifdef __EMSCRIPTEN__
++    if (ModuleCareer)
++        EM_ASM({ CFRun.checkpoint(JSON.parse(UTF8ToString($0))); }, mGame_Data.ToJson("MOBILE").c_str());
+     EM_ASM({ if (globalThis.CFPhone) CFPhone.scene("brief", $0, $1, $2, $3); },
+         int(mGame_Data.mMission_Number), int(mGame_Data.mMission_Phase),
+         int(mGame_Data.mGamePhase_Data.mSoldiers_Available), int(mGame_Data.mRecruits_Available_Count));
+@@ -375,6 +377,10 @@ void cFodder::Briefing_Draw_Vertical_Line(int16 pX, int16 pHeight, int16 pY, uin
+ }
+ 
+ int16 cFodder::Briefing_Show() {
++#ifdef __EMSCRIPTEN__
++    if (ModuleCareer && EM_ASM_INT({ return CFRun.resume ? 1 : 0; }))
++        return 1;
++#endif
+ 
+ 	if (mParams->mSkipBriefing)
+ 		return 1;
+diff --git a/Source/Fodder.cpp b/Source/Fodder.cpp
+index c04de48..bf9016f 100644
+--- a/Source/Fodder.cpp
++++ b/Source/Fodder.cpp
+@@ -691,7 +691,7 @@ int16 cFodder::Phase_Loop()
+     // -1 = Phase Try Again
+     //  0 = Phase Won
+     //  1 = Phase Running
+-    for (result = 1; result == 1; result = Phase_Cycle())
++    for (result = 1; result == 1; )
+     {
+ 
+         // Demo playback mode
+@@ -718,6 +718,13 @@ int16 cFodder::Phase_Loop()
+                 SDL_Delay(0);
+             }
+         }
++        result = Phase_Cycle();
++#ifdef __EMSCRIPTEN__
++        if (ModuleCareer && result == 1) {
++            if (mobileReplay && mPhase_Finished) MobileResult(-1);
++            if (!mPhase_Finished) MobileTick();
++        }
++#endif
+     }
+ 
+ #ifdef __EMSCRIPTEN__
+@@ -728,6 +735,13 @@ int16 cFodder::Phase_Loop()
+ 
+ void cFodder::Video_Sleep(cSurface *pSurface, const bool pShrink, const bool pVsync)
+ {
++#ifdef __EMSCRIPTEN__
++    if (mobileReplay && mPhase_In_Progress && !mPhase_Paused) {
++        mSurface->Restore();
++        Interrupt_Redraw();
++        return;
++    }
++#endif
+     mVideo_Ticked = false;
+     mVideo_Done = true;
+     if (!pSurface)
+@@ -822,7 +836,7 @@ void cFodder::Interrupt_Redraw()
+                     mGraphics->MapTiles_Draw();
+ #ifdef __EMSCRIPTEN__
+                     // Read only the terrain, before actors and the PC status strip.
+-                    if (getMapVisibleWidthPixels() < getCameraWidth() || getMapVisibleHeightPixels() < getCameraHeight()) {
++                    if (!mobileReplay && (getMapVisibleWidthPixels() < getCameraWidth() || getMapVisibleHeightPixels() < getCameraHeight())) {
+                         EM_ASM({ if (globalThis.CFPad) CFPad.terrain(HEAPU8, $0, $1, $2, $3, $4); },
+                             mSurface->GetSurfaceBuffer(), mSurface->webPalette(), mSurface->GetWidth(),
+                             mMapTile_DrawX, mMapTile_DrawY);
+@@ -847,7 +861,7 @@ void cFodder::Interrupt_Redraw()
+                    mSquads_TroopCount[0], mSquads_TroopCount[1], mSquads_TroopCount[2],
+                    mGUI_Sidebar_MapButton_Prepared && leader && !mPhase_Finished && !mVersionCurrent->isDemo(),
+                    mSquad_CurrentWeapon[team], mInput_Enabled && !mPhase_Finished };
+-                EM_ASM({
++                if (!mobileReplay) EM_ASM({
+                     if (globalThis.CFPad)
+                         CFPad.frame(HEAPU8, $0, $1, ...HEAP32.subarray($2 >> 2, ($2 >> 2) + $3));
+                 }, mSidebar_Screen_Buffer, mSurface->webPalette(), info, sizeof(info) / sizeof(int));
+@@ -919,6 +933,12 @@ void cFodder::Phase_Loop_Interrupt()
+         return;
+ #endif
+ 
++#ifdef __EMSCRIPTEN__
++    if (ModuleCareer && mPhase_ShowMapOverview && mPhase_Paused) {
++        Mouse_ReadInputs();
++        return;
++    }
++#endif
+     // Input disabled or Mission not paused?
+     if (!mInput_Enabled || !mPhase_Paused)
+     {
+@@ -3705,6 +3725,87 @@ void cFodder::WonGame()
+     mWindow->SetScreenSize(mVersionCurrent->GetScreenSize());
+ }
+ 
++#ifdef __EMSCRIPTEN__
++// Only serialise game data and normalised input. Never persist heap addresses,
++// sprite pointers or platform objects across a WASM restart.
++void cFodder::MobileStart()
++{
++    ModuleCareer = EM_ASM_INT({ return globalThis.CFRun && Module.gameId ? 1 : 0; });
++    if (!ModuleCareer) return;
++    for (int i = 0; i < 360; ++i)
++        EM_ASM({ CFRun.names[$0] = UTF8ToString($1).trim(); }, i, mRecruits[i].mName);
++    int length = EM_ASM_INT({ return CFRun.boot(); });
++    if (length <= 0 || length > 262144) return;
++    std::vector<char> json(length + 1);
++    EM_ASM({ stringToUTF8(CFRun.payload, $0, $1); }, json.data(), length + 1);
++    sGameData loaded;
++    bool valid = false;
++    try { valid = loaded.FromJson(json.data()); } catch (...) { valid = false; }
++    if (valid && loaded.mCampaignName == mGame_Data.mCampaign.getName()) {
++        loaded.mCampaign = mGame_Data.mCampaign;
++        auto mission = loaded.mCampaign.getMission(loaded.mMission_Number);
++        if (mission && mission->PhaseGet(loaded.mMission_Phase)) {
++            loaded.mMission_Current = mission;
++            loaded.mPhase_Current = mission->PhaseGet(loaded.mMission_Phase);
++            loaded.mMission_Phases_Remaining = int(mission->NumberOfPhases()) - loaded.mMission_Phase + 1;
++            loaded.mMission_Recruitment = -1;
++            loaded.mGamePhase_Data.mSoldiers_Prepare_SetFromSpritePtrs = false;
++            for (auto& soldier : loaded.mSoldiers_Allocated) soldier.mSprite = INVALID_SPRITE_PTR;
++            mGame_Data = loaded;
++            return;
++        }
++    }
++    EM_ASM({ CFRun.invalid(); });
++}
++
++void cFodder::MobileSeed()
++{
++    int16 values[6];
++    mRandom.getSeeds(values[0], values[1], values[2], values[3]);
++    values[4] = mInterruptTick;
++    values[5] = mMission_EngineTicks;
++    mobileReplay = EM_ASM_INT({
++        return CFRun.begin(HEAP16.subarray($0 >> 1, ($0 >> 1) + 6), $1, $2);
++    }, values, int(mGame_Data.mMission_Number), int(mGame_Data.mMission_Phase));
++    mRandom.setSeed(values[0], values[1], values[2], values[3]);
++    mInterruptTick = values[4];
++    mMission_EngineTicks = values[5];
++    mPhase_InterruptTicks = 0;
++    mMouse_EventLastButtonsPressed = mMouseButtonStatus = 0;
++}
++
++void cFodder::MobileTick()
++{
++    if (mobileReplay && --mobileReplay) {
++        if (mobileReplay % 250 == 0) emscripten_sleep(0);
++        return;
++    }
++    // Refuse to carry a divergent replay into the campaign.
++    uint32_t hash = 2166136261u;
++    auto add = [&](int n) { hash = (hash ^ uint32_t(n)) * 16777619u; };
++    for (auto& troop : mGame_Data.mSoldiers_Allocated) {
++        add(troop.mRecruitID); add(troop.mNumberOfKills);
++    }
++    for (auto& s : mSprites) {
++        if (s.mPosX == -32768) continue;
++        add(s.mSpriteType); add(s.mPosX); add(s.mPosY);
++    }
++    for (int i = 0; i < 3; ++i) { add(mSquad_Grenades[i]); add(mSquad_Rockets[i]); }
++    add(mSquad_Selected);
++    if (!EM_ASM_INT({ return CFRun.tick($0) ? 1 : 0; }, hash)) MobileResult(-1);
++}
++
++void cFodder::MobileResult(int outcome)
++{
++    EM_ASM({ CFRun.result($0); }, outcome);
++    while (!EM_ASM_INT({ return CFRun.take() ? 1 : 0; })) {
++        emscripten_sleep(40);
++        mWindow->Cycle();
++        eventsProcess();
++    }
++}
++#endif
++
+ void cFodder::Game_Setup()
+ {
+ 
+@@ -3726,6 +3827,9 @@ void cFodder::Game_Setup()
+         exit(1);
+     }
+ 
++#ifdef __EMSCRIPTEN__
++    MobileStart();
++#endif
+     mPhase_TryAgain = true;
+     mGraphics->Load_pStuff();
+ }
+@@ -4418,6 +4522,9 @@ int16 cFodder::Mission_Loop()
+             mVideo_Done = true;
+         }
+ 
++#ifdef __EMSCRIPTEN__
++        if (ModuleCareer) MobileSeed();
++#endif
+         Phase_Prepare();
+         mMusic_SlowVolumeDecrease = false;
+ 
+@@ -4426,6 +4533,22 @@ int16 cFodder::Mission_Loop()
+             mKeyCode = 0;
+             mPhase_In_Progress = false;
+             Squad_Member_PhaseCount();
++#ifdef __EMSCRIPTEN__
++            if (ModuleCareer) {
++                // Commit victory before the original service roll, even if the
++                // phone closes during it. Promote on a copy only.
++                if (mobileReplay) MobileResult(-1);
++                auto next = mGame_Data;
++                bool last = next.mMission_Phases_Remaining == 1;
++                if (last) for (auto& t : next.mSoldiers_Allocated) t.Promote();
++                auto end = next.ToJson("MOBILE");
++                auto checkpoint = next.Phase_Next() ? next.ToJson("MOBILE") : "";
++                EM_ASM({
++                    const next = UTF8ToString($1);
++                    CFRun.won(JSON.parse(UTF8ToString($0)), next ? JSON.parse(next) : null);
++                }, end.c_str(), checkpoint.c_str());
++            }
++#endif
+             mPhase_TryingAgain = true;
+         }
+         else
+@@ -4433,6 +4556,9 @@ int16 cFodder::Mission_Loop()
+             mKeyCode = 0;
+             mPhase_In_Progress = false;
+ 
++#ifdef __EMSCRIPTEN__
++            if (ModuleCareer) MobileResult(mobileReplay ? -1 : 0);
++#endif
+             // Game over?
+             if (!mGame_Data.mRecruits_Available_Count)
+             {
+@@ -4483,10 +4609,23 @@ int16 cFodder::Mission_Loop()
+         if (mPhase_Aborted)
+             continue;
+ 
+-        if (mGame_Data.mMission_Phases_Remaining > 1)
++        if (mGame_Data.mMission_Phases_Remaining > 1) {
++#ifdef __EMSCRIPTEN__
++            if (ModuleCareer) MobileResult(1);
++#endif
+             continue;
++        }
+ 
+         Service_Show();
++#ifdef __EMSCRIPTEN__
++        if (ModuleCareer) {
++            if (mGame_Data.mMission_Number == 24) {
++                WonGame();
++                MobileResult(3);
++            }
++            MobileResult(2);
++        }
++#endif
+     }
+ 
+     return 0;
+diff --git a/Source/Fodder.hpp b/Source/Fodder.hpp
+index d8d363b..8f157e6 100644
+--- a/Source/Fodder.hpp
++++ b/Source/Fodder.hpp
+@@ -121,6 +121,14 @@ public:
+     std::shared_ptr<cWindow>    mWindow;
+     std::shared_ptr<cVersions>  mVersions;
+ 
++#ifdef __EMSCRIPTEN__
++    bool ModuleCareer = false;
++    int mobileReplay = 0;
++    void MobileStart();
++    void MobileSeed();
++    void MobileTick();
++    void MobileResult(int outcome);
++#endif
+     sGameData				mGame_Data;
+     sGameData               mGame_Data_Backup;
+ 
+diff --git a/Source/GameData.cpp b/Source/GameData.cpp
+index adb3e8c..28d4af7 100644
+--- a/Source/GameData.cpp
++++ b/Source/GameData.cpp
+@@ -616,11 +616,13 @@ std::string sGameData::ToJson(const std::string& pSaveName) {
+ 
+     Save["mRecruits_Available_Count"] = mRecruits_Available_Count; 
+     Save["mRecruit_NextID"] = mRecruit_NextID;
++    Save["mHeroesAtStart"] = mGamePhase_Data.mHeroesCount;
+ 
+ 	for (auto& MissionTroop : mSoldiers_Allocated) {
+ 		Json Troop;
+ 		Troop["mRecruitID"] = MissionTroop.mRecruitID;
+ 		Troop["mRank"] = MissionTroop.mRank;
++        Troop["mPhaseCount"] = MissionTroop.mPhaseCount;
+ 		Troop["field_6"] = MissionTroop.mAnimationVariant;
+ 		Troop["mNumberOfKills"] = MissionTroop.mNumberOfKills;
+ 
+@@ -696,6 +698,8 @@ bool sGameData::FromJson(const std::string& pJson) {
+              for (auto& MissionTroop : LoadedData["mMission_Troops"]) {
+                  mSoldiers_Allocated[x].mRecruitID = MissionTroop["mRecruitID"];
+                  mSoldiers_Allocated[x].mRank = MissionTroop["mRank"];
++                 if (MissionTroop.count("mPhaseCount"))
++                     mSoldiers_Allocated[x].mPhaseCount = MissionTroop["mPhaseCount"];
+                  mSoldiers_Allocated[x].mAnimationVariant = MissionTroop["field_6"];
+                  mSoldiers_Allocated[x].mNumberOfKills = MissionTroop["mNumberOfKills"];
+                  if (++x == 9)
+@@ -711,6 +715,9 @@ bool sGameData::FromJson(const std::string& pJson) {
+                  mHeroes.push_back(Heroes);
+              }
+ 
++            mGamePhase_Data.mHeroesCount = mHeroes.size();
++            if (LoadedData.count("mHeroesAtStart"))
++                mGamePhase_Data.mHeroesCount = std::min(mHeroes.size(), LoadedData["mHeroesAtStart"].get<size_t>());
+             mScore_Kills_Away = LoadedData["mTroops_Away"];
+             mScore_Kills_Home = LoadedData["mTroops_Home"];
+ 
+diff --git a/Source/Mouse.cpp b/Source/Mouse.cpp
+index 332a43c..93c6234 100644
+--- a/Source/Mouse.cpp
++++ b/Source/Mouse.cpp
+@@ -230,6 +230,16 @@ void cFodder::Mouse_ReadInputs() {
+             mMouseButtonStatus = (sample >> 20) & 3;
+         }
+     }
++#endif
++#ifdef __EMSCRIPTEN__
++    if (ModuleCareer && mPhase_In_Progress && !mPhase_Paused) {
++        const int packed = EM_ASM_INT({
++            return CFRun.input($0, $1, $2);
++        }, int(mInputMouseX), int(mInputMouseY), int(mMouseButtonStatus));
++        mInputMouseX = (packed & 4095) - 1024;
++        mInputMouseY = ((packed >> 12) & 4095) - 1024;
++        mMouseButtonStatus = (packed >> 24) & 3;
++    }
+ #endif
+     Mouse_UpdateButtons();
+ 
+diff --git a/Source/Recruits.cpp b/Source/Recruits.cpp
+index a2691e7..ba04a34 100644
+--- a/Source/Recruits.cpp
++++ b/Source/Recruits.cpp
+@@ -1237,7 +1237,10 @@ int16 cFodder::Recruit_Show()
+         Map_Load();
+ 
+         // Show the intro for the briefing screen
+-        Briefing_Intro_Helicopter_Play(false, mMapLoaded->getTileType());
++#ifdef __EMSCRIPTEN__
++        if (!ModuleCareer || !EM_ASM_INT({ return CFRun.resume ? 1 : 0; }))
++#endif
++            Briefing_Intro_Helicopter_Play(false, mMapLoaded->getTileType());
+     }
+ 
+     mGraphics->Load_pStuff();
+@@ -1303,6 +1306,18 @@ bool cFodder::Recruit_Loop()
+ 
+     Sidebar_Clear_ScreenBufferPtr();
+     Recruit_Prepare();
++#ifdef __EMSCRIPTEN__
++    if (ModuleCareer) {
++        // Render the game's own insignia into a temporary sidebar.
++        auto previous = mSidebar_Screen_BufferPtr;
++        uint16 ranks[24 * 16 * 16] = {};
++        mSidebar_Screen_BufferPtr = ranks;
++        for (int i = 0; i < 16; i++)
++            mGraphics->Sidebar_Copy_Sprite_To_ScreenBufPtr(9 + i, 0, 16 * i);
++        mSidebar_Screen_BufferPtr = previous;
++        EM_ASM({ CFRun.insignia(HEAPU8, $0); }, ranks);
++    }
++#endif
+ 
+     mGUI_Mouse_Modifier_X = 0;
+     mGUI_Mouse_Modifier_Y = 0x1D;
+@@ -1317,6 +1332,8 @@ bool cFodder::Recruit_Loop()
+     mMouse_Exit_Loop = false;
+ 
+ #ifdef __EMSCRIPTEN__
++    if (ModuleCareer)
++        EM_ASM({ CFRun.checkpoint(JSON.parse(UTF8ToString($0))); }, mGame_Data.ToJson("MOBILE").c_str());
+     EM_ASM({ if (globalThis.CFPhone) CFPhone.scene("camp", $0, $1, $2, $3, $4); },
+         int(mGame_Data.mMission_Number), int(mGame_Data.mMission_Phase),
+         int(mGame_Data.mGamePhase_Data.mSoldiers_Available), int(mGame_Data.mRecruits_Available_Count),

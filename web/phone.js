@@ -61,9 +61,9 @@
   }, {capture:true,passive:false});
   for (const type of ['keydown','keyup','keypress']) {
     window.addEventListener(type,e => {
-      if (e.target === input || options.open || !files.hidden) {
+      if (e.target === input || options.open || el('hub').open || !files.hidden) {
         e.stopImmediatePropagation();
-        if (!options.open && e.key === 'Escape' && type === 'keydown') send(1);
+        if (!options.open && !files.hidden && e.key === 'Escape' && type === 'keydown') send(1);
       }
     },true);
   }
@@ -97,9 +97,8 @@
     lastHill = performance.now();
     const draw = (selector,x,y) => copy(document.querySelector(selector),heap,base,palette,stride,x,y);
     draw('#hill',0,24);
+    if (performance.now() > startTime+550) CFRun.palette(heap,palette);
     draw('#score',105,0);
-    draw('#load-game canvas',0,0);
-    draw('#save-game canvas',304,0);
     if (!stage.classList.contains('painted') || lastHill < startTime+800) {
       draw('#scenery',48,24);
       stage.classList.add('painted');
@@ -182,6 +181,7 @@
         }
       }
       el('advance').textContent = brief ? t('Вперёд!','Go for it!') : t('К заданию','Start mission');
+      if (Module.gameId && !brief) CFHub.camp(mission,phase,item.Phases.length);
     } else {
       el('caption').textContent = current === 'intro' ? (window.Module?.gameId === 2 ? 'Cannon Fodder 2' : 'Cannon Fodder') :
         current === 'service' ? t('Итоги миссии','Mission report') :
@@ -191,6 +191,7 @@
   }
   function leave() {
     current = '';
+    el('part-title').hidden = true;
     command = 0;
     el('backdrop').hidden = true;
     stage.hidden = files.hidden = el('cinema').hidden = el('loading').hidden = true;
@@ -217,6 +218,10 @@
     el('save-game').disabled = !canSave;
     if (kind === 'camp') stage.classList.remove('painted');
     render();
+    if (kind==='camp' && CFRun.route?.auto && (CFRun.mode==='replay' || !CFRun.data?.complete)) {
+      CFRun.route.auto=false;
+      send(1);
+    }
   }
   function send(action) {
     if (pending) return;
@@ -232,7 +237,11 @@
     }
     return action;
   }
-  el('advance').onclick = el('hill').onclick = () => send(1);
+  el('advance').onclick = el('hill').onclick = () => {
+    if (current==='camp' && CFRun.mode==='story' && CFRun.data?.complete) return CFHub.missions();
+    if (current==='camp' && CFRun.resume) CFHub.restoring(true);
+    send(1);
+  };
   el('load-game').onclick = () => send(2);
   el('save-game').onclick = () => send(3);
   el('skip').onclick = () => CFPad.advance();

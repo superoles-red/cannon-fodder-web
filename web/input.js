@@ -378,6 +378,10 @@
   function pause(value) {
     cancel();
     showRoster(false);
+    if (value && window.Module?.gameId) {
+      CFRun.flush();
+      CFHub.menu(!!state);
+    }
     paused = value;
     shade.hidden = !value;
     if (!value) canvas.focus({preventScroll:true});

@@ -39,7 +39,8 @@ for name in ('CFCOVER.DAT', 'CANNON2.DAT', 'Cannon Fodder.ofc', 'Cannon Fodder 2
 assert 'CF_ENG.DAT' not in loader, 'Retail archive included in preload manifest'
 assert b'\x6f\x15\x00\x00\x09INT26.VOC' not in assets, 'Retail archive embedded in demo package'
 assert not any(p.name.lower() == 'cf_eng.dat' or p.suffix.lower() in ('.exe', '.zip', '.smp', '.amf') for p in WEB.rglob('*'))
-for hook in ('CFPad.frame', 'CFPad.poll', 'CFPad.terrain', 'CFPhone.scene', 'CFPhone.filesShow', 'CFPhone.plan'):
+for hook in ('CFPad.frame', 'CFPad.poll', 'CFPad.terrain', 'CFPhone.scene', 'CFPhone.filesShow', 'CFPhone.plan',
+             'CFRun.boot', 'CFRun.checkpoint', 'CFRun.begin', 'CFRun.tick', 'CFRun.won', 'CFRun.result'):
     assert hook in loader, f'Browser bridge missing {hook}'
 assert '/Users/' not in loader and '/private/tmp/' not in loader, 'Absolute build path'
 worker = (WEB / 'sw.js').read_text()

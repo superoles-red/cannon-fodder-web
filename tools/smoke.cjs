@@ -106,14 +106,14 @@ async function run() {
       assert.equal(pickerCount, 0, 'The direct launch opened a file picker');
     }
     if (dat && mobile) {
-      await page.locator('#save-game').tap();
-      await page.locator('#touch-save-name').fill('СЛОТ 1');
-      await page.locator('#file-submit').tap();
-      await page.locator('#load-game').tap();
-      assert.equal(await page.locator('#save-list strong').first().innerText(),'СЛОТ 1');
-      await page.locator('#save-list button').first().tap();
-      await page.locator('#file-submit').tap();
-      await page.locator('#advance').waitFor();
+      await page.locator('#missions').tap();
+      assert.equal(await page.locator('#hub-body .entry').count(),24);
+      assert.equal(await page.locator('#hub-body .entry:not(:disabled)').count(),1);
+      await page.locator('#hub-back').tap();
+      await page.locator('#personnel').tap();
+      assert.equal(await page.locator('#hub-body article').count(),2);
+      await page.locator('#hub-back').tap();
+      assert(await page.locator('#save-game').isHidden());
     }
     // Advance the real camp and intro through their phone controls.
     // The demo starts without the same recruitment sequence as retail.
@@ -243,14 +243,48 @@ async function run() {
       // navigations. Exercise its cache and controlled reload here and
       // separately test cold starts with the HTTP server shut down.
       assert(await page.evaluate(async () => !!navigator.serviceWorker.controller &&
-        !!await caches.match(new URL('./engine/OpenFodder.wasm?v=4', location.href))));
+        !!await caches.match(new URL('./engine/OpenFodder.wasm?v=6', location.href))));
       if (engine !== 'webkit') await context.setOffline(true);
       await page.reload();
       await page.waitForFunction(() => !!window.Module?.SDL3?.makePointerEventCStruct, undefined, {timeout:15000});
       assert.equal(await page.evaluate(() => Module.gameId),sequel ? 2 : 1);
       if (mobile) {
-        await page.locator('#load-game').tap();
-        assert.equal(await page.locator('#save-list strong').first().innerText(),'СЛОТ 1');
+        await page.locator('#missions').waitFor();
+        assert(await page.evaluate(() => CFRun.resume), 'Missing mid-battle journal');
+        await page.locator('#advance').tap();
+        await page.locator('#squad').waitFor({timeout:10000});
+        assert(await page.evaluate(() => !CFRun.resume && !!CFPad.state?.enabled), 'Failed to resume battle');
+        await page.locator('#menu-key').tap();
+        await page.locator('#home').tap();
+        await page.locator('#missions').waitFor();
+        // Keep a live battle pending while testing a different mission. Both
+        // the roster and the battle must stay intact, even after a reload.
+        const campaign = () => page.evaluate(() => {
+          const key = 'cf-career-v1-' + Module.gameId;
+          return [localStorage.getItem(key),localStorage.getItem(key+'-battle')];
+        });
+        const before = await campaign();
+        assert(before[0] && before[1]);
+        assert(await page.evaluate(async () => {
+          const text = await CFRun.backup().text();
+          const backup = CFRun.parse(text);
+          if (backup.battle.ticks < 1) return false;
+          backup.profile.part = 3 - Module.gameId;
+          try { CFRun.parse(JSON.stringify(backup)); } catch { return true; }
+          return false;
+        }), 'Invalid backup handling');
+        for (const id of ['menu-key','game-options','test-mode','settings-done','resume','missions'])
+          await page.locator('#'+id).tap();
+        assert.equal(await page.locator('#hub-body .entry:not(:disabled)').count(),24);
+        await page.locator('#mission-24').tap();
+        await page.locator('#phase-6').tap();
+        await page.locator('#squad').waitFor();
+        assert.deepEqual(await page.evaluate(() => [CFRun.mode,CFRun.route.number,CFRun.route.step]),['practice',24,6]);
+        assert.deepEqual(await campaign(),before);
+        await page.reload();
+        await page.locator('#missions').waitFor();
+        assert(await page.evaluate(() => CFRun.mode==='story' && CFRun.resume));
+        assert.deepEqual(await campaign(),before);
       }
       if (engine !== 'webkit') await context.setOffline(false);
     }

@@ -9,12 +9,14 @@
   <link rel="icon" href="icon-192.png">
   <link rel="apple-touch-icon" href="icon-192.png">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="style.css?v=4">
+  <link rel="stylesheet" href="style.css?v=6">
   <script defer src="packages.js"></script>
-  <script defer src="localization.js?v=4"></script>
-  <script defer src="phone.js?v=5"></script>
-  <script defer src="input.js?v=4"></script>
-  <script defer src="app.js?v=4"></script>
+  <script defer src="localization.js?v=6"></script>
+  <script defer src="phone.js?v=6"></script>
+  <script defer src="career.js?v=6"></script>
+  <script defer src="campaign-ui.js?v=6"></script>
+  <script defer src="input.js?v=6"></script>
+  <script defer src="app.js?v=6"></script>
 </head>
 <body>
   <main id="launcher" aria-label="Запуск Cannon Fodder">
@@ -61,8 +63,10 @@
           <div id="objectives" class="frame" hidden></div>
           <div id="reserves"></div>
           <div id="camp-actions">
-            <button id="load-game" type="button"><canvas width="16" height="24"></canvas><span data-en="Load">Загрузить</span></button>
-            <button id="save-game" type="button"><canvas width="16" height="24"></canvas><span data-en="Save">Сохранить</span></button>
+            <button id="missions" data-en="Missions">Миссии</button>
+            <button id="personnel" data-en="My squad">Мой отряд</button>
+            <button hidden id="load-game" type="button"><canvas width="16" height="24"></canvas><span data-en="Load">Загрузить</span></button>
+            <button hidden id="save-game" type="button"><canvas width="16" height="24"></canvas><span data-en="Save">Сохранить</span></button>
           </div>
           <button id="advance" class="primary"></button>
         </section>
@@ -91,6 +95,7 @@
     <nav id="controls" aria-label="Управление">
       <button id="menu-key">Меню</button>
       <div id="hud" hidden>
+        <span id="mode-label" hidden></span>
         <button id="map" aria-label="Карта"><canvas width="48" height="11"></canvas><span data-en="Map">Карта</span></button>
         <button id="zoom" aria-label="Изменить площадь обзора">1,6×</button>
         <button id="squad" aria-controls="drawer" aria-expanded="false"><canvas width="48" height="14"></canvas><span>Бойцы</span></button>
@@ -104,15 +109,30 @@
       </div>
       <button data-en="Back to squad" id="close-map" hidden>К отряду</button>
     </nav>
+    <div id="part-title" hidden></div>
+    <div id="career-warning" role="alert" hidden></div>
+    <div id="restoring" hidden><progress></progress><span data-en="Resuming battle…">Возвращаемся в бой…</span></div>
     <div id="shade" hidden>
       <section id="menu" role="dialog" aria-label="Меню">
         <button data-en="Resume" id="resume" class="primary">Продолжить</button>
         <button id="fullscreen">На весь экран</button>
         <button id="game-options" data-en="Settings">Настройки</button>
+        <button id="retry" hidden data-en="Retry phase">Повторить этап</button>
+        <button id="restart-mission" hidden data-en="Restart mission">Начать миссию заново</button>
+        <button id="home" hidden data-en="Back to camp">В лагерь</button>
+        <button id="records" hidden data-en="Campaign data">Прогресс кампании</button>
+        <button id="new-campaign" hidden data-en="New campaign">Новая кампания</button>
         <button id="back">К выбору игр</button>
-        <p data-en="Save at the recruitment hill." id="progress-note">Сохранить игру можно в лагере.</p>
+        <p id="progress-note"></p>
       </section>
     </div>
+    <dialog id="hub" class="frame" aria-labelledby="hub-title">
+      <header><h1 id="hub-title"></h1><button id="hub-back" data-en="Back">Назад</button></header>
+      <div id="hub-tabs"></div>
+      <div id="hub-body"></div>
+      <footer id="hub-foot"></footer>
+    </dialog>
+    <input type="file" hidden id="load-backup" accept=".json,.ofg,application/json">
   </main>
   <dialog id="options" class="frame">
     <h1 data-en="Settings">Настройки</h1>
@@ -131,11 +151,12 @@
       </div>
       <label class="setting"><span data-en="Sound">Звук</span><input id="sound" type="checkbox"></label>
       <label class="setting"><span data-en="Intro on launch">Вступление при запуске</span><input id="intro" type="checkbox"></label>
+      <label class="setting" id="testing"><span data-en="Test mode">Режим тестирования</span><input id="test-mode" type="checkbox"></label>
       <details id="manual">
         <summary data-en="How to play">Как играть</summary>
         <p data-en="Tap to move. Hold and drag to fire. To use a grenade or rocket, select the icon and tap the target. Tap the icon again to cancel.">Тап — идти. Удерживайте палец и ведите по экрану, чтобы стрелять. Для гранаты или ракеты нажмите значок и коснитесь цели. Чтобы отменить выбор, нажмите значок ещё раз.</p>
         <p data-en="Tap Squad or pull the button up to open the list. Tap names and then the emblem to split a squad. Select another emblem to change squads. Move the groups together to rejoin.">Нажмите «Бойцы» или потяните кнопку вверх. Отметьте имена и нажмите на эмблему, чтобы отделить бойцов. Нажмите другую эмблему для смены группы. Для объединения направьте группы друг к другу.</p>
-        <p data-en="Save and load from camp. On desktop use the left and right mouse buttons, P to pause and M for the map.">Сохранение и загрузка доступны в лагере. На компьютере работают левая и правая кнопки мыши, P для паузы и M для карты.</p>
+        <p data-en="Progress saves automatically. Test mode opens every phase under Missions without affecting the campaign. On desktop use P to pause and M for the map.">Прогресс сохраняется автоматически. Режим тестирования открывает все этапы в разделе «Миссии» и не меняет кампанию. На компьютере P ставит игру на паузу, M открывает карту.</p>
       </details>
     </section>
     <button class="primary" id="settings-done" data-en="Done">Готово</button>

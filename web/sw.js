@@ -1,13 +1,13 @@
 // A complete, versioned shell per site. Retail files and personal play
 // links never enter Cache Storage. A new worker waits for open games to exit.
 const prefix = 'openfodder-' + self.registration.scope + '-';
-const cacheName = prefix + 'phone-5';
+const cacheName = prefix + 'career-6';
 const root = new URL('./', self.registration.scope).href;
 const assets = [
   './', 'index.html', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png',
-  'style.css?v=4', 'title.png', 'briefing-frame.png', 'localization.js?v=4',
-  'phone.js?v=5', 'packages.js', 'input.js?v=4', 'app.js?v=4',
-  'engine/OpenFodder.js?v=4', 'engine/OpenFodder.wasm?v=4', 'engine/OpenFodder.data?v=4'
+  'style.css?v=6', 'title.png', 'briefing-frame.png', 'localization.js?v=6',
+  'phone.js?v=6', 'career.js?v=6', 'campaign-ui.js?v=6', 'packages.js', 'input.js?v=6', 'app.js?v=6',
+  'engine/OpenFodder.js?v=6', 'engine/OpenFodder.wasm?v=6', 'engine/OpenFodder.data?v=6'
 ].map(path => new URL(path, root).href);
 self.addEventListener('install', event => event.waitUntil((async () => {
   const cache = await caches.open(cacheName);

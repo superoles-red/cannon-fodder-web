@@ -18,7 +18,14 @@ if [[ "$(git -C "$src" rev-parse HEAD)" != "$revision" ]]; then
     exit 1
 fi
 git -C "$src" submodule update --init --depth 1 Run
+# The campaign patch extends several touch.patch hunks. A fully patched
+# checkout therefore cannot reverse-check touch.patch on its own.
+career_applied=no
+if git -C "$src" apply --reverse --check "$project/engine/web-career.patch" 2>/dev/null; then
+    career_applied=yes
+fi
 for patch in "$project"/engine/*.patch; do
+    if [[ "$career_applied" == yes && "$patch" == */touch.patch ]]; then continue; fi
     if ! git -C "$src" apply --reverse --check "$patch" 2>/dev/null; then
         git -C "$src" apply "$patch"
     fi

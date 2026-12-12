@@ -170,6 +170,7 @@
         }
         if (games.size === 1 && !params.has('manage') && !params.has('local') && !status.textContent)
           launch = games.keys().next().value;
+        if (games.has(Number(params.get('part')))) launch = Number(params.get('part'));
       }
     } catch (error) { status.textContent = error.message; }
     refreshLaunch();
@@ -230,10 +231,11 @@
     const args = ['--window', '--window-scale', '1', '--pc', '--alternate-mouse',
       '--columns', '37', '--rows', '34',
       '--campaign', part ? CFPackages[part].name : 'PC Format'];
-    if (!byId('intro').checked) args.push('--skipintro');
+    if (part) CFRun.prepare(part,args);
+    if (!byId('intro').checked && !args.includes('--skipintro')) args.push('--skipintro');
     window.Module = {
       canvas, gameId: part, arguments: args,
-      locateFile: name => new URL('engine/' + name + '?v=4', document.baseURI).href,
+      locateFile: name => new URL('engine/' + name + '?v=6', document.baseURI).href,
       preRun: [function (mod) {
         if (!part) return;
         const base = part === 1 ? '/Data/Dos_CD' : '/Data/Dos2_CD';
@@ -254,7 +256,7 @@
       onAbort(reason) { console.error(reason); fail(t('Движок остановился.','The game engine stopped.')); }
     };
     const script = document.createElement('script');
-    script.src = 'engine/OpenFodder.js?v=4';
+    script.src = 'engine/OpenFodder.js?v=6';
     script.onerror = () => fail(t('Не удалось загрузить движок.','Could not load the game engine.'));
     document.body.append(script);
   }
@@ -267,6 +269,11 @@
   const back = byId('back');
   let exitTimer;
   back.onclick = () => {
+    if (Module.gameId) {
+      CFRun.flush();
+      location.replace(location.pathname + '?manage');
+      return;
+    }
     if (exitTimer || gameStatus.dataset.failed) {
       location.replace(location.pathname + '?manage');
       return;
