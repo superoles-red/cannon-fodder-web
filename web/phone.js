@@ -139,11 +139,19 @@
     // but take the decorative background only once, before it appears.
     copy(map,heap,base,palette,stride,left-16,top-16);
     if (first) {
-      const ctx = bg.getContext('2d');
+      // WebKit can defer drawImage(map) until the map already contains
+      // the flashing marker. Sample the unmarked pixels synchronously.
+      const src = new Uint32Array(buffers.get(map).data.buffer);
+      const snapshot = new ImageData(bg.width,bg.height);
+      const dest = new Uint32Array(snapshot.data.buffer);
       const ratio = Math.min(width/bg.width,height/bg.height);
-      const w = bg.width*ratio, h = bg.height*ratio;
-      ctx.imageSmoothingEnabled = false;
-      ctx.drawImage(map,(width-w)/2,(height-h)/2,w,h,0,0,bg.width,bg.height);
+      const sx = (width-bg.width*ratio)/2, sy = (height-bg.height*ratio)/2;
+      for (let y=0; y<bg.height; y++) {
+        const row = Math.floor(sy+(y+.5)*ratio)*width;
+        for (let x=0; x<bg.width; x++)
+          dest[y*bg.width+x] = src[row+Math.floor(sx+(x+.5)*ratio)];
+      }
+      bg.getContext('2d').putImageData(snapshot,0,0);
       bg.hidden = false;
     }
   }
