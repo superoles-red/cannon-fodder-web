@@ -83,20 +83,11 @@ async function run() {
       });
     }
     await page.goto(direct ? base.href + '#play=' + secret : base.href);
-    const canvas = page.locator('#canvas');
     await page.waitForFunction(() => !!window.CFText);
     if (!direct) {
       await page.waitForFunction(() => !document.querySelector('#demo').disabled);
       await page.screenshot({path: path.join(output, 'launcher.png')});
     }
-    await page.evaluate(() => {
-      window.renderedLabels = new Set();
-      const draw = CFText.draw;
-      CFText.draw = function(label, ...rest) {
-        renderedLabels.add(label);
-        return draw.call(this, label, ...rest);
-      };
-    });
     if (dat) {
       await page.locator('#file').setInputFiles({name:'invalid.dat', mimeType:'application/octet-stream', buffer:Buffer.from([1])});
       await page.waitForFunction(() => document.querySelector('#status').textContent.includes('CF_ENG.DAT'));
@@ -114,35 +105,32 @@ async function run() {
       assert.equal(downloads, 1, 'A clean browser must fetch the retail package from this site');
       assert.equal(pickerCount, 0, 'The direct launch opened a file picker');
     }
-    async function point(fx, fy) {
-      const box = await canvas.boundingBox();
-      assert(box && box.width > 100 && box.height > 100);
-      return { x: Math.round(box.x + box.width * fx), y: Math.round(box.y + box.height * fy) };
+    if (dat && mobile) {
+      await page.locator('#save-game').tap();
+      await page.locator('#touch-save-name').fill('СЛОТ 1');
+      await page.locator('#file-submit').tap();
+      await page.locator('#load-game').tap();
+      assert.equal(await page.locator('#save-list strong').first().innerText(),'СЛОТ 1');
+      await page.locator('#save-list button').first().tap();
+      await page.locator('#file-submit').tap();
+      await page.locator('#advance').waitFor();
     }
-    async function tap(fx, fy) {
-      const {x,y} = await point(fx,fy);
-      if (mobile) await page.touchscreen.tap(x,y);
-      else {
-        await page.mouse.move(x,y); await page.mouse.down();
-        await page.waitForTimeout(100); await page.mouse.up();
-      }
+    // Advance the real camp and intro through their phone controls.
+    // The demo starts without the same recruitment sequence as retail.
+    for (let i = 0; i < 90; i++) {
+      if (await page.locator('#objectives').isVisible()) break;
+      await page.evaluate(() => {
+        const id = document.querySelector('#player').dataset.scene;
+        if (id === 'camp') document.querySelector('#advance').click();
+        if (id === 'flight' || id === 'intro') document.querySelector('#skip').click();
+      });
+      await page.waitForTimeout(300);
     }
-    // Observe actual draw calls to distinguish the native briefing from the map.
-    // Advance its screens using player input, without changing launch arguments.
-    for (let i = 0; i < 35; i++) {
-      if (await page.evaluate(() => renderedLabels.has('GO FOR IT'))) break;
-      await tap(.56,.62);
-      await page.waitForTimeout(400);
-    }
-    assert(await page.evaluate(() => renderedLabels.has('KILL ALL ENEMY')), 'Mission 1 objective did not render');
-    assert(await page.evaluate(() => renderedLabels.has('GO FOR IT')), 'Briefing did not finish');
-    await page.waitForTimeout(300);
-    await canvas.screenshot({path: path.join(output,'briefing.png')});
-    for (let i = 0; i < 15; i++) {
-      if (await page.evaluate(() => !!CFPad.state?.enabled)) break;
-      await tap(.50,.95);
-      await page.waitForTimeout(430);
-    }
+    await page.locator('#objectives').waitFor({state:'visible',timeout:3000});
+    assert(await page.locator('#objectives p').count() > 0, 'Briefing without objectives');
+    await page.screenshot({path: path.join(output,'briefing.png')});
+    if (mobile) await page.locator('#advance').tap();
+    else await page.locator('#advance').click();
     await page.waitForFunction(() => !!CFPad.state?.enabled, undefined, {timeout:5000});
     if (dat || direct) {
       const id = sequel ? 2 : 1;
@@ -155,9 +143,21 @@ async function run() {
       });
       assert.deepEqual(data,[id,24,72,[]]);
     }
+    if (mobile && (dat || direct)) {
+      await page.locator('#map').tap();
+      await page.locator('#plan').waitFor();
+      assert(await page.locator('#orders p').count() > 0, 'Missing objectives on map');
+      await page.locator('#close-map').tap();
+      await page.locator('#squad').waitFor();
+    }
     await page.locator('#menu-key').click();
     await page.locator('#resume').waitFor({state:'visible',timeout:5000});
     await page.screenshot({path:path.join(output,'pause.png')});
+    await page.locator('#game-options').click();
+    await page.locator('#language button[value=en]').click();
+    assert.equal(await page.locator('html').getAttribute('lang'),'en');
+    await page.locator('#language button[value=ru]').click();
+    await page.locator('#settings-done').click();
     await page.locator('#resume').click();
     await page.locator('#shade').waitFor({state:'hidden',timeout:5000});
     await page.waitForTimeout(350);
@@ -165,8 +165,10 @@ async function run() {
     if (mobile) {
       await page.locator('#squad').tap();
       await page.waitForTimeout(180);
+      assert(await page.locator('#drawer').isVisible(), 'squad panel did not open');
       await page.screenshot({path:path.join(output,'roster.png')});
       await page.locator('#squad').tap();
+      assert(await page.locator('#drawer').isHidden(), 'squad panel did not close');
       await page.evaluate(() => {
         window.samples = [];
         const poll = CFPad.poll;
@@ -196,12 +198,24 @@ async function run() {
         await page.waitForTimeout(220);
         await touch('touchEnd');
         await page.waitForTimeout(200);
+        const box = await page.locator('#squad').boundingBox();
+        for (const [type,dy] of [['touchStart',0],['touchMove',-48],['touchEnd',null]]) {
+          await cdp.send('Input.dispatchTouchEvent', {
+            type, touchPoints: dy === null ? [] : [{x:box.x+35,y:box.y+22+dy}]
+          });
+        }
+        await page.locator('#drawer-close').tap({timeout:2000});
         await cdp.detach();
         const samples = await page.evaluate(() => window.samples);
         assert(samples.some(s => s[0] === 2) && !samples.some(s => s[0] === 1), 'hold fired a move');
         assert(new Set(samples.filter(s => s[0] === 2).map(s => s[1])).size > 1, 'aim did not move');
         assert.equal(samples.at(-1)[0],0,'stuck shooting');
       }
+      await page.touchscreen.tap(455,212);
+      await page.touchscreen.tap(455,212);
+      await page.waitForTimeout(350);
+      assert.equal(await page.evaluate(() => visualViewport.scale),1, 'browser double tap zoomed');
+      assert.equal(await page.evaluate(() => getSelection().toString()),'');
       await page.setViewportSize({width:390,height:844});
       await page.waitForTimeout(250);
       await page.screenshot({path:path.join(output,'portrait.png')});
@@ -229,11 +243,15 @@ async function run() {
       // navigations. Exercise its cache and controlled reload here and
       // separately test cold starts with the HTTP server shut down.
       assert(await page.evaluate(async () => !!navigator.serviceWorker.controller &&
-        !!await caches.match(new URL('./engine/OpenFodder.wasm?v=3', location.href))));
+        !!await caches.match(new URL('./engine/OpenFodder.wasm?v=4', location.href))));
       if (engine !== 'webkit') await context.setOffline(true);
       await page.reload();
       await page.waitForFunction(() => !!window.Module?.SDL3?.makePointerEventCStruct, undefined, {timeout:15000});
       assert.equal(await page.evaluate(() => Module.gameId),sequel ? 2 : 1);
+      if (mobile) {
+        await page.locator('#load-game').tap();
+        assert.equal(await page.locator('#save-list strong').first().innerText(),'СЛОТ 1');
+      }
       if (engine !== 'webkit') await context.setOffline(false);
     }
     if (direct) {

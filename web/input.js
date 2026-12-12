@@ -16,52 +16,130 @@
   let touch = matchMedia('(pointer:coarse)').matches || navigator.maxTouchPoints > 0;
   const orders = [];
 
+  const {t, select} = CFPhone;
   function settings() {
     player.classList.toggle('left', left);
-    el('hand').textContent = left ? 'Управление левой рукой' : 'Управление правой рукой';
-    el('zoom').textContent = area.toFixed(1).replace('.', ',') + '×';
+    select('hand',left ? 'left' : 'right');
+    select('areas',area);
+    menu.textContent = state ? t('Пауза','Pause') : t('Меню','Menu');
+    el('zoom').textContent = t(area.toFixed(1).replace('.',','),area.toFixed(1)) + '×';
+    for (const [id,ru,en] of [['map','Карта','Map'],['zoom','Изменить обзор','Field of view'],
+      ['grenade','Граната','Grenade'],['rocket','Ракета','Rocket'],['drawer','Бойцы','Squad']])
+      el(id).setAttribute('aria-label',t(ru,en));
   }
   settings();
-  el('hand').onclick = () => {
-    left = !left;
-    save('hand', left ? 'left' : 'right');
+  window.addEventListener('cf-language',settings);
+  for (const button of el('hand').children) button.onclick = () => {
+    left = button.value === 'left';
+    save('hand',button.value);
     settings();
   };
-  el('zoom').onclick = () => {
-    area = areas[(areas.indexOf(area) + 1) % areas.length];
-    save('area', area);
+  function zoom(value) {
+    area = value;
+    save('area',area);
     settings();
     layout();
-  };
+  }
+  for (const button of el('areas').children) button.onclick = () => zoom(Number(button.value));
+  el('zoom').onclick = () => zoom(areas[(areas.indexOf(area)+1) % areas.length]);
 
-  // The PC panel takes 48 of 320 columns. Measure zoom by visible world
-  // area, keeping exactly the same pixel scale in either orientation.
+  // Follow the leader in world space. The engine can scroll its SDL surface
+  // independently, so compensate that integer offset immediately, and only
+  // smooth the world target. Never feed the filtered position into simulation.
+  let focus, lastTime = 0, animation = 0;
+  function follow(now) {
+    animation = 0;
+    if (!state || paused || overview) return;
+    const x = state.cameraX + state.x, y = state.cameraY + state.y;
+    const fraction = 1 - Math.exp(-Math.min(65,Math.max(0,now-lastTime))/88);
+    lastTime = now;
+    const dx = x-focus.x, dy = y-focus.y;
+    if (Math.abs(dx) + Math.abs(dy) < 0.04 || Math.hypot(dx,dy) > 125) {
+      focus.x = x; focus.y = y;
+    } else {
+      focus.x += dx * fraction;
+      focus.y += dy * fraction;
+      animation = requestAnimationFrame(follow);
+    }
+    layout();
+  }
+  function track() {
+    const x = state.cameraX + state.x, y = state.cameraY + state.y;
+    if (!focus) focus = {x,y};
+    if (!animation && !paused && !overview && (x !== focus.x || y !== focus.y)) {
+      lastTime = performance.now();
+      animation = requestAnimationFrame(follow);
+    }
+    layout();
+  }
+
+  // Fill only otherwise empty margins. The source is the current level's
+  // tile layer, sampled before sprites. The reflected pixels never accept input.
+  const terrainCanvas = document.createElement('canvas'), edges = el('edges');
+  const edgeContext = edges.getContext('2d');
+  let terrainKey = '', edgeKey = '', lastSample = 0;
+  function terrain(heap,base,palette,stride,cx,cy) {
+    if (!state || !view || !view.margin || paused || overview) return;
+    const w = Math.min(state.size, state.mapW), h = Math.min(state.size, state.mapH);
+    const key = [w,h,cx,cy].join();
+    const now = performance.now();
+    if (key === terrainKey && now-lastSample < 450) return;
+    if (terrainCanvas.width !== w) terrainCanvas.width = w;
+    if (terrainCanvas.height !== h) terrainCanvas.height = h;
+    CFPhone.copy(terrainCanvas,heap,base,palette,stride,48,0);
+    terrainKey = key;
+    lastSample = now;
+    edgeKey = '';
+    drawEdges();
+  }
+  function drawEdges() {
+    if (!terrainKey || !view?.margin) { edges.hidden = true; return; }
+    edges.hidden = false;
+    const {scale,l,t,mw,mh} = view;
+    const w = Math.ceil(screenW/scale), h = Math.ceil(screenH/scale);
+    const x = Math.round(l/scale), y = Math.round(t/scale);
+    const key = [x,y,w,h].join();
+    if (edgeKey === key) return;
+    edgeKey = key;
+    if (edges.width !== w) edges.width = w;
+    if (edges.height !== h) edges.height = h;
+    edgeContext.imageSmoothingEnabled = false;
+    for (let i = Math.floor(-x/mw); i*mw+x < w; ++i) {
+      for (let j = Math.floor(-y/mh); j*mh+y < h; ++j) {
+        edgeContext.setTransform(i&1 ? -1 : 1,0,0,j&1 ? -1 : 1,
+          x+(i+(i&1))*mw, y+(j+(j&1))*mh);
+        edgeContext.drawImage(terrainCanvas,0,0,mw,mh);
+      }
+    }
+  }
   function layout() {
-    if (!state || !screenW || !screenH || overview) return;
-    const {mapW, mapH, cameraX, cameraY, x, y, size} = state;
+    if (!state || !focus || !screenW || !screenH || overview) return;
+    const {mapW,mapH,cameraX,cameraY,size} = state;
     const w = screenW, h = screenH;
-    const mw = clamp(mapW - cameraX, 1, size), mh = clamp(mapH - cameraY, 1, size);
-    const normal = Math.max(Math.sqrt(w * h / (272 * 200 * area)), w / size, h / size);
-    // Some first stages are only 304x240. Keep the extra room black rather
-    // than revealing the renderer's padding or magnifying a tiny strip.
-    const scale = Math.min(normal * 1.23, Math.max(normal, w / mw, h / mh));
-    const offset = (length, full, focus) => Math.round(length >= full
-      ? (length - full) / 2 : clamp(length / 2 - focus * scale, length - full, 0));
-    const l = offset(w, mw * scale, x), t = offset(h, mh * scale, y);
-    const key = [l,t,scale,mw,mh].join('/');
-    if (key === frameKey) return;
-    frameKey = key;
-    view = {l,t,scale,mw,mh};
+    const mw = clamp(mapW - cameraX,1,size), mh = clamp(mapH - cameraY,1,size);
+    const normal = Math.max(Math.sqrt(w*h / (272*200*area)),w/size,h/size);
+    const scale = Math.min(normal*1.23, Math.max(normal,w/mw,h/mh));
+    const offset = (length,full,target) => length >= full
+      ? (length-full)/2 : clamp(length/2-target*scale,length-full,0);
+    const l = offset(w,mw*scale,focus.x-cameraX), top = offset(h,mh*scale,focus.y-cameraY);
+    const key = [scale,mw,mh,size,w,h].join();
     const style = canvas.style;
-    style.setProperty('--cw', (size + 48) * scale + 'px');
-    style.setProperty('--ch', size * scale + 'px');
-    style.setProperty('--cx', (l - 48 * scale) + 'px');
-    style.setProperty('--cy', t + 'px');
-    style.clipPath = 'inset(0 ' + ((size - mw) * scale) + 'px ' +
-      ((size - mh) * scale) + 'px ' + (48 * scale) + 'px)';
-    screen.classList.add('field');
+    if (key !== frameKey) {
+      frameKey = key;
+      style.setProperty('--cw',(size+48)*scale+'px');
+      style.setProperty('--ch',size*scale+'px');
+      style.clipPath = 'inset(0 '+((size-mw)*scale)+'px '+((size-mh)*scale)+'px '+(48*scale)+'px)';
+      screen.classList.add('field');
+    } else if (view && view.l === l && view.t === top) return;
+    view = {l,t:top,scale,mw,mh,margin:mw*scale<w-0.5 || mh*scale<h-0.5};
+    style.setProperty('--cx',(l-48*scale)+'px');
+    style.setProperty('--cy',top+'px');
+    drawEdges();
   }
   function normalScreen() {
+    cancelAnimationFrame(animation);
+    animation = 0;
+    edges.hidden = true;
     screen.classList.remove('field');
     canvas.style.clipPath = '';
     frameKey = '';
@@ -108,7 +186,8 @@
     if (!mapW || !mapH) return;
     const offsets = [a,b,c], counts = [na,nb,nc], ammo = [grenades,rockets];
     if (!state) {
-      menu.textContent = 'Пауза';
+      CFPhone.leave();
+      menu.textContent = t('Пауза','Pause');
       hud.hidden = false;
       shade.hidden = true;
       nextDraw = 0;
@@ -117,7 +196,7 @@
     state = {size, mapW, mapH, cameraX, cameraY,
       x: x === -1 ? state?.x ?? size/2 : x,
       y: y === -1 ? state?.y ?? size/2 : y, team, offsets, counts, ammo, current, enabled};
-    layout();
+    track();
     if (performance.now() < nextDraw) return;
     nextDraw = performance.now() + 65;
     const draw = (node, sx, sy) => panel(node, sx, sy, heap, pixels, palette, size);
@@ -125,7 +204,7 @@
     el('map').hidden = !hasMap;
     if (hasMap) draw(el('map').firstElementChild, 0, size - 11);
     draw(el('squad').firstElementChild, 0, top);
-    label(el('squad').lastElementChild, 'Бойцы · ' + (counts[team] || 0));
+    label(el('squad').lastElementChild, t('Бойцы · ','Squad · ') + (counts[team] || 0));
     weapons.forEach((button, i) => {
       draw(button.firstElementChild, i ? 36 : 0, top + 14);
       label(button.lastElementChild, String(ammo[i]));
@@ -140,9 +219,37 @@
   function showRoster(open) {
     drawer.hidden = !open;
     el('squad').setAttribute('aria-expanded', String(open));
-    if (open) { arm(-1); nextDraw = 0; }
+    if (open) {
+      arm(-1); nextDraw = 0;
+      drawer.scrollTop = 0;
+    }
   }
-  el('squad').onclick = () => showRoster(drawer.hidden);
+  // A small thumb movement used to cancel the browser's synthetic click.
+  // Accept tap or upward pull on the emblem and suppress the follow-up click.
+  const squad = el('squad');
+  let grip, ignoreClickUntil = 0;
+  squad.addEventListener('pointerdown',e => {
+    if (e.pointerType === 'mouse' || !e.isPrimary) return;
+    e.preventDefault();
+    grip = {id:e.pointerId,y:e.clientY};
+    if (e.isTrusted) squad.setPointerCapture(e.pointerId);
+  });
+  squad.addEventListener('pointercancel',() => { grip = null; });
+  squad.addEventListener('pointerup',e => {
+    if (grip?.id !== e.pointerId) return;
+    e.preventDefault();
+    showRoster(e.clientY < grip.y - 12 || drawer.hidden);
+    grip = null;
+    ignoreClickUntil = performance.now()+600;
+  });
+  squad.onclick = e => {
+    if (!e.detail || performance.now() > ignoreClickUntil) showRoster(drawer.hidden);
+  };
+  el('drawer-close').onclick = () => showRoster(false);
+  window.addEventListener('pointerdown',e => {
+    if (!drawer.hidden && !drawer.contains(e.target) && !squad.contains(e.target) && e.target !== canvas)
+      showRoster(false);
+  },true);
   function arm(index) {
     armed = index;
     weapons.forEach((node,i) => node.setAttribute('aria-pressed', String(i === armed)));
@@ -213,8 +320,7 @@
     if (e.type === 'pointerdown') {
       if (contact) { e.preventDefault(); e.stopImmediatePropagation(); return; }
       touch = !mouse;
-      const audio = window.Module?.SDL3?.audioContext;
-      if (audio && audio.state !== 'running') audio.resume().catch(() => {});
+      CFPhone.audio();
     }
     if (mouse && !(field && (armed >= 0 || contact || !drawer.hidden))) return;
     e.preventDefault();
@@ -249,7 +355,7 @@
   for (const type of ['pointerdown','pointermove','pointerup','pointercancel','lostpointercapture'])
     window.addEventListener(type, pointer, {capture:true,passive:false});
 
-  // SDL still handles the original camp, save dialog, briefings and overview.
+  // Send an SDL click to skip a cinematic or return from the map.
   let releaseTimer, release;
   function menuClick(x,y) {
     release?.();
@@ -284,24 +390,30 @@
     menu.hidden = hud.hidden = value;
     el('close-map').hidden = !value;
     if (value) normalScreen();
-    else { release?.(); layout(); }
+    else {
+      el('overview').hidden = el('backdrop').hidden = true;
+      release?.();
+      layout();
+    }
   }
   function end() {
     cancel();
     arm(-1);
     showRoster(false);
     state = null;
+    focus = null; terrainKey = edgeKey = "";
     overview = paused = false;
     screen.classList.remove('overview');
+    el('overview').hidden = el('backdrop').hidden = true;
     normalScreen();
     hud.hidden = shade.hidden = el('close-map').hidden = true;
     menu.hidden = false;
-    menu.textContent = 'Меню';
+    menu.textContent = t('Меню','Menu');
   }
   menu.onclick = () => state ? key('p') : pause(true);
   el('resume').onclick = () => state ? key('p') : pause(false);
   el('map').onclick = () => { cancel(); key('m'); };
-  el('close-map').onclick = () => menuClick(screenW/2,screenH/2);
+  el('plan').onclick = el('close-map').onclick = () => menuClick(screenW/2,screenH/2);
   window.addEventListener('blur', () => { cancel(); release?.(); });
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) return;
@@ -312,6 +424,6 @@
     if (!view) return fallback;
     return Math.round((axis ? screenH/2 - view.t : screenW/2 - view.l) / view.scale);
   }
-  globalThis.CFPad = {frame, poll, pause, overview:mapMode, end, center,
+  globalThis.CFPad = {frame, terrain, advance: () => menuClick(screenW/2,screenH/2), poll, pause, overview:mapMode, end, center,
     get state() { return state; }, get touch() { return touch; }};
 })();

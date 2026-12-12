@@ -1,0 +1,310 @@
+// DOM presentation for non-combat screens. The game owns progression, saves
+// and the original artwork. Requests return to its current modal loop only.
+(() => {
+  'use strict';
+  const el = id => document.getElementById(id);
+  const read = key => { try { return localStorage.getItem('cf-' + key); } catch {} };
+  const write = (key, value) => { try { localStorage.setItem('cf-' + key, value); } catch {} };
+  const stage = el('stage'), files = el('files'), options = el('options');
+  const input = el('touch-save-name'), list = el('save-list'), submit = el('file-submit');
+  const t = (ru,en) => CFText.language === 'en' ? en : ru;
+  const text = key => key && CFText.language === 'ru' ? CFText.translate(key) ?? key : key;
+  CFText.language = read('language') === 'en' ? 'en' : 'ru';
+  const labels = Array.from(document.querySelectorAll('[data-en]'), node => [node,node.textContent]);
+  let current = '', mission = 0, phase = 0, count = 0, reserve = 0;
+  let command = 0, pending = false, campaign, selected = -1, name = '', writing, rows;
+  let lastHill = 0;
+  const sound = el('sound');
+  sound.checked = read('sound') !== 'off';
+  el('intro').checked = read('intro') === 'on';
+  function audio() {
+    const ctx = window.Module?.SDL3?.audioContext;
+    if (!ctx || ctx.state === 'closed') return;
+    if (sound.checked && ctx.state !== 'running') ctx.resume().catch(() => {});
+    if (!sound.checked && ctx.state === 'running') ctx.suspend().catch(() => {});
+  }
+  sound.onchange = () => { write('sound', sound.checked ? 'on' : 'off'); audio(); };
+  el('intro').onchange = () => write('intro',el('intro').checked ? 'on' : 'off');
+  window.addEventListener('pointerup',audio,true);
+
+  function select(group,value) {
+    for (const b of el(group).children) b.setAttribute('aria-pressed',String(b.value === String(value)));
+  }
+  function language(code) {
+    CFText.language = document.documentElement.lang = code;
+    for (const [node,ru] of labels) node.textContent = t(ru,node.dataset.en);
+    select('language',code);
+    el('back').textContent = t('К выбору игр','Choose game');
+    for (const b of el('areas').children) b.textContent = t(b.value.replace('.',','),b.value)+'×';
+    render();
+    window.dispatchEvent(new Event('cf-language'));
+  }
+  for (const b of el('language').children) b.onclick = () => {
+    write('language',b.value);
+    language(b.value);
+  };
+  function settings() {
+    if (options.open) return;
+    el('manual').open = false;
+    options.showModal();
+    options.querySelector('.settings-body').scrollTop = 0;
+  }
+  el('preferences').onclick = el('game-options').onclick = settings;
+  el('settings-done').onclick = () => options.close();
+
+  // iOS WebKit has its own pinch gesture. Chromium synthesizes a context menu
+  // on a long press. Preserve caret editing and native list scrolling.
+  for (const type of ['gesturestart','gesturechange','gestureend','contextmenu','selectstart','dragstart'])
+    document.addEventListener(type, e => { if (e.target !== input) e.preventDefault(); }, {capture:true,passive:false});
+  document.addEventListener('touchstart', e => {
+    if (e.touches.length > 1 && e.target !== input) e.preventDefault();
+  }, {capture:true,passive:false});
+  for (const type of ['keydown','keyup','keypress']) {
+    window.addEventListener(type,e => {
+      if (e.target === input || options.open || !files.hidden) {
+        e.stopImmediatePropagation();
+        if (!options.open && e.key === 'Escape' && type === 'keydown') send(1);
+      }
+    },true);
+  }
+
+  // Read the same indexed pixels and XRGB palette as the SDL renderer.
+  const buffers = new WeakMap();
+  function copy(target,heap,base,palette,stride,sx,sy) {
+    const {width:w,height:h} = target;
+    let pixels = buffers.get(target);
+    if (!pixels || pixels.width !== w || pixels.height !== h) {
+      pixels = new ImageData(w,h);
+      buffers.set(target,pixels);
+    }
+    const rgba = pixels.data;
+    let i = 0;
+    for (let y=0; y<h; ++y) {
+      let src = base + (16+sy+y)*stride + 16 + sx;
+      for (let x=0; x<w; ++x) {
+        const index = heap[src++];
+        const c = index > 0 && index < 255 ? palette + index*4 : 0;
+        rgba[i++] = c ? heap[c+2] : 0;
+        rgba[i++] = c ? heap[c+1] : 0;
+        rgba[i++] = c ? heap[c] : 0;
+        rgba[i++] = 255;
+      }
+    }
+    target.getContext('2d').putImageData(pixels,0,0);
+  }
+  function hill(heap,base,palette,stride) {
+    if (current !== 'camp' || pending || performance.now()-lastHill < 32) return;
+    lastHill = performance.now();
+    const draw = (selector,x,y) => copy(document.querySelector(selector),heap,base,palette,stride,x,y);
+    draw('#hill',0,24);
+    draw('#score',105,0);
+    draw('#load-game canvas',0,0);
+    draw('#save-game canvas',304,0);
+    if (!stage.classList.contains('painted') || lastHill < startTime+800) {
+      draw('#scenery',48,24);
+      stage.classList.add('painted');
+    }
+  }
+
+  let startTime = 0, backdropTime = 0;
+  function backdrop(heap,base,palette,stride) {
+    if (!['flight','intro','service','victory'].includes(current)) return;
+    const now = performance.now();
+    if (now - backdropTime < 120) return;
+    backdropTime = now;
+    copy(el('backdrop'),heap,base,palette,stride,0,24);
+    el('backdrop').hidden = false;
+  }
+
+  function plan(heap,base,palette,stride,left,top,width,height,first) {
+    const map = el('plan'), bg = el('backdrop');
+    if (first) {
+      map.width = width;
+      map.height = height;
+      const part = campaign?.[mission-1]?.Phases?.[phase-1];
+      const orders = el('orders');
+      orders.hidden = !part;
+      const title = document.createElement('strong');
+      title.textContent = text(part?.Name) || '';
+      orders.replaceChildren(title);
+      for (const objective of part?.Objectives || []) {
+        const p = document.createElement('p');
+        p.textContent = text(objective);
+        orders.append(p);
+      }
+      orders.scrollTop = 0;
+      el('overview').hidden = false;
+    }
+    // Overview surfaces have no 16px overscan. Copy the engine's marker,
+    // but take the decorative background only once, before it appears.
+    copy(map,heap,base,palette,stride,left-16,top-16);
+    if (first) {
+      const ctx = bg.getContext('2d');
+      const ratio = Math.min(width/bg.width,height/bg.height);
+      const w = bg.width*ratio, h = bg.height*ratio;
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(map,(width-w)/2,(height-h)/2,w,h,0,0,bg.width,bg.height);
+      bg.hidden = false;
+    }
+  }
+
+  function missionLabel(n) { return t('Миссия ','Mission ')+n; }
+  function phaseLabel(n) { return t('Этап ','Phase ')+n; }
+  function render() {
+    if (!current) return;
+    const item = campaign?.[mission-1], part = item?.Phases?.[phase-1];
+    const brief = current === 'brief';
+    const title = text(item?.Name) || (window.Module?.gameId === 2 ? 'Cannon Fodder 2' : 'Cannon Fodder');
+    const head = mission ? missionLabel(mission) : '';
+    if (brief || current === 'camp') {
+      el('mission').textContent = head + (brief ? '  ·  '+phaseLabel(phase)+t(' из ',' of ')+(item?.Phases?.length || 1) : '');
+      el('mission-name').textContent = brief && part ? text(part.Name) : title;
+      el('reserves').textContent = t('В отряде ','Squad ')+count+'   ·   '+t('В резерве ','Reserve ')+reserve;
+      el('camp-actions').hidden = brief;
+      const goals = el('objectives');
+      goals.hidden = !brief;
+      if (brief) {
+        const heading = document.createElement('h2');
+        heading.textContent = t('Боевой приказ','Briefing');
+        goals.replaceChildren(heading);
+        for (const objective of part?.Objectives || []) {
+          const p = document.createElement('p');
+          p.textContent = text(objective);
+          goals.append(p);
+        }
+      }
+      el('advance').textContent = brief ? t('Вперёд!','Go for it!') : t('К заданию','Start mission');
+    } else {
+      el('caption').textContent = current === 'intro' ? (window.Module?.gameId === 2 ? 'Cannon Fodder 2' : 'Cannon Fodder') :
+        current === 'service' ? t('Итоги миссии','Mission report') :
+        current === 'victory' ? t('Кампания завершена','Campaign complete') : [head,title].filter(Boolean).join(' · ');
+      el('skip').textContent = ['service','victory'].includes(current) ? t('Дальше','Continue') : t('Пропустить','Skip');
+    }
+  }
+  function leave() {
+    current = '';
+    command = 0;
+    el('backdrop').hidden = true;
+    stage.hidden = files.hidden = el('cinema').hidden = el('loading').hidden = true;
+    el('menu-key').hidden = false;
+    delete el('player').dataset.scene;
+  }
+  function scene(kind, number, step, troops, remaining, canSave) {
+    if (!campaign) {
+      const mod = window.Module;
+      const name = mod.arguments[mod.arguments.indexOf('--campaign')+1];
+      campaign = JSON.parse(mod.FS.readFile('/Campaigns/'+name+'.ofc',{encoding:'utf8'})).Missions;
+    }
+    leave();
+    audio();
+    current = kind;
+    mission = number; phase = step; count = troops; reserve = remaining;
+    pending = false;
+    startTime = performance.now();
+    const panel = kind === 'camp' || kind === 'brief';
+    el('player').dataset.scene = kind;
+    stage.hidden = !panel;
+    el('scene-content').hidden = false;
+    el('cinema').hidden = panel;
+    el('save-game').disabled = !canSave;
+    if (kind === 'camp') stage.classList.remove('painted');
+    render();
+  }
+  function send(action) {
+    if (pending) return;
+    pending = true;
+    command = action;
+  }
+  function take() {
+    const action = command;
+    command = 0;
+    if (action && !files.hidden) {
+      input.blur();
+      files.hidden = true;
+    }
+    return action;
+  }
+  el('advance').onclick = el('hill').onclick = () => send(1);
+  el('load-game').onclick = () => send(2);
+  el('save-game').onclick = () => send(3);
+  el('skip').onclick = () => CFPad.advance();
+
+  // File names are display strings only. The engine chooses the real path
+  // from its filtered save list and also handles overwrite confirmation.
+  function filesBegin(save, initial) {
+    writing = !!save;
+    name = initial;
+    rows = [];
+    selected = -1;
+    pending = false;
+    command = 0;
+  }
+  function file(label,number,step,troops,time,title) {
+    rows.push({label,number,step,troops,time,title});
+  }
+  const clean = s => s.normalize('NFC').toUpperCase().replace(/[^A-ZА-ЯЁ0-9 ]/g,'').slice(0,12);
+  function syncFile() {
+    if (writing) name = clean(input.value).trim();
+    submit.disabled = writing ? !name : selected < 0;
+    el('file-delete').disabled = selected < 0;
+    for (const [i,row] of Array.from(list.querySelectorAll('button')).entries())
+      row.setAttribute('aria-pressed',String(i === selected));
+  }
+  function filesShow() {
+    stage.hidden = false;
+    el('scene-content').hidden = el('menu-key').hidden = true;
+    files.hidden = false;
+    el('file-field').hidden = !writing;
+    el('file-delete').hidden = false;
+    el('files-title').textContent = writing ? t('Сохранение','Save game') : t('Загрузка','Load game');
+    submit.textContent = writing ? t('Сохранить','Save') : t('Загрузить','Load');
+    input.value = name;
+    list.replaceChildren();
+    rows.forEach((row,i) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      const title = document.createElement('strong'), detail = document.createElement('small');
+      title.textContent = row.label;
+      const date = row.time ? new Date(row.time*1000).toLocaleString(t('ru-RU','en-GB'),{dateStyle:'short',timeStyle:'short'}) : '';
+      detail.textContent = [missionLabel(row.number),phaseLabel(row.step),date].filter(Boolean).join(' · ');
+      button.append(title,detail);
+      button.onclick = () => {
+        selected = i;
+        if (writing) input.value = row.label;
+        syncFile();
+      };
+      list.append(button);
+    });
+    if (!rows.length) list.textContent = t('Нет сохранений','No saved games');
+    list.scrollTop = 0;
+    syncFile();
+  }
+  function confirmFile(key,subject) {
+    pending = false;
+    command = 0;
+    files.hidden = false;
+    const remove = key === 'DELETE SAVE';
+    el('file-field').hidden = el('file-delete').hidden = true;
+    el('files-title').textContent = remove ? t('Удалить запись?','Delete save?') : t('Заменить запись?','Overwrite save?');
+    list.textContent = subject;
+    submit.textContent = remove ? t('Удалить','Delete') : t('Заменить','Overwrite');
+    submit.disabled = false;
+  }
+  input.oninput = e => { if (!e.isComposing) input.value = clean(input.value); syncFile(); };
+  input.oncompositionend = () => { input.value = clean(input.value); syncFile(); };
+  el('file-form').onsubmit = e => { e.preventDefault(); if (!submit.disabled) send(2); };
+  el('file-cancel').onclick = () => send(1);
+  el('file-delete').onclick = () => { if (selected >= 0) send(7); };
+  const fit = () => {
+    const vv = window.visualViewport;
+    files.style.height = (vv?.height || innerHeight)+'px';
+    files.style.top = (vv?.offsetTop || 0)+'px';
+  };
+  window.visualViewport?.addEventListener('resize',fit);
+  window.visualViewport?.addEventListener('scroll',fit);
+  window.addEventListener('resize',fit);
+  fit();
+  language(CFText.language);
+  globalThis.CFPhone = {scene,hill,backdrop,plan,take,filesBegin,file,filesShow,confirmFile,select,t,copy,leave,audio,
+    leaving() { pending = true; }, get selected() { return selected; }, get name() { return name; }};
+})();

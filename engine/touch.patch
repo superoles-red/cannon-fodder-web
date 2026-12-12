@@ -1,5 +1,53 @@
+diff --git a/Source/Briefing.cpp b/Source/Briefing.cpp
+index 1ca4432..c7b6d96 100644
+--- a/Source/Briefing.cpp
++++ b/Source/Briefing.cpp
+@@ -21,6 +21,9 @@
+  */
+ 
+ #include "stdafx.hpp"
++#ifdef __EMSCRIPTEN__
++#include <emscripten.h>
++#endif
+ 
+ const int16 mBriefing_Helicopter_Offsets_Amiga[30] =
+ {
+@@ -262,6 +265,11 @@ void cFodder::Briefing_Show_Ready() {
+     Briefing_Draw_Mission_Title(0x2C);
+     Briefing_Draw_Phase();
+     Briefing_Draw_With();
++#ifdef __EMSCRIPTEN__
++    EM_ASM({ if (globalThis.CFPhone) CFPhone.scene("brief", $0, $1, $2, $3); },
++        int(mGame_Data.mMission_Number), int(mGame_Data.mMission_Phase),
++        int(mGame_Data.mGamePhase_Data.mSoldiers_Available), int(mGame_Data.mRecruits_Available_Count));
++#endif
+ 
+     mSurface->Save();
+     mMouse_Exit_Loop = false;
+@@ -279,6 +287,10 @@ void cFodder::Briefing_Show_Ready() {
+ 
+         Video_Sleep();
+ 
++#ifdef __EMSCRIPTEN__
++        if (EM_ASM_INT({ return globalThis.CFPhone ? CFPhone.take() : 0; }))
++            mMouse_Exit_Loop = true;
++#endif
+         // Network mode: auto-advance after ~3 seconds (150 ticks at 50 Hz).
+         // Both machines run the same timer so they stay in sync.
+         if (mStartParams->mNetworkEnabled && ++netAutoAdvanceTimer >= 150)
+@@ -518,6 +530,10 @@ void cFodder::Briefing_Intro_Helicopter_Play(const bool pShowHelicopter, eTileTy
+ 
+     mWindow->ToggleVSync(true);
+     mVersionPlatformSwitchDisabled = true;
++
++#ifdef __EMSCRIPTEN__
++    EM_ASM({ if (globalThis.CFPhone) CFPhone.scene("flight", $0, $1); }, int(mGame_Data.mMission_Number), int(mGame_Data.mMission_Phase));
++#endif
+     mGraphics->Briefing_Intro_Helicopter_Play(ShowHelicopter, pTileset, Briefing_Get_Mission_Title(), Briefing_Get_Phase_Name());
+     mVersionPlatformSwitchDisabled = false;
+     mWindow->ToggleVSync(false);
 diff --git a/Source/Fodder.cpp b/Source/Fodder.cpp
-index ed8ea1c..cb7cc23 100644
+index ed8ea1c..c04de48 100644
 --- a/Source/Fodder.cpp
 +++ b/Source/Fodder.cpp
 @@ -21,6 +21,9 @@
@@ -42,7 +90,31 @@ index ed8ea1c..cb7cc23 100644
      return result;
  }
  
-@@ -805,6 +817,27 @@ void cFodder::Interrupt_Redraw()
+@@ -728,6 +740,12 @@ void cFodder::Video_Sleep(cSurface *pSurface, const bool pShrink, const bool pVs
+ 
+         if (!mStartParams->mDisableVideo)
+         {
++#ifdef __EMSCRIPTEN__
++            if (!mPhase_In_Progress && pSurface->GetWidth() >= 336 && pSurface->GetHeight() >= 216) {
++                EM_ASM({ if (globalThis.CFPhone) CFPhone.backdrop(HEAPU8, $0, $1, $2); },
++                    pSurface->GetSurfaceBuffer(), pSurface->webPalette(), pSurface->GetWidth());
++            }
++#endif
+             if (!pShrink)
+             {
+                 Video_SurfaceRender(false, false, pSurface);
+@@ -802,9 +820,38 @@ void cFodder::Interrupt_Redraw()
+                 if (!mStartParams->mDisableVideo)
+                 {
+                     mGraphics->MapTiles_Draw();
++#ifdef __EMSCRIPTEN__
++                    // Read only the terrain, before actors and the PC status strip.
++                    if (getMapVisibleWidthPixels() < getCameraWidth() || getMapVisibleHeightPixels() < getCameraHeight()) {
++                        EM_ASM({ if (globalThis.CFPad) CFPad.terrain(HEAPU8, $0, $1, $2, $3, $4); },
++                            mSurface->GetSurfaceBuffer(), mSurface->webPalette(), mSurface->GetWidth(),
++                            mMapTile_DrawX, mMapTile_DrawY);
++                    }
++#endif
                  }
                  Sprites_Draw();
                  mGraphics->Sidebar_Copy_To_Surface(0, mSurface);
@@ -53,14 +125,14 @@ index ed8ea1c..cb7cc23 100644
 +                const int team = mSquad_Selected >= 0 && mSquad_Selected < 3 ? mSquad_Selected : 0;
 +                const int info[] = { getCameraHeight(),
 +                   getMapVisibleWidthPixels(), getMapVisibleHeightPixels(),
-+                   (mCameraX >> 16) - 16 * getMapVisibleOriginX(),
-+                   (mCameraY >> 16) - 16 * getMapVisibleOriginY(),
-+                   leader ? mSquad_Leader->mPosX - (mCameraX >> 16) + 8 : -1,
-+                   leader ? mSquad_Leader->mPosY - (mCameraY >> 16) - 10 : -1,
++                   mMapTile_DrawX - 16 * getMapVisibleOriginX(),
++                   mMapTile_DrawY - 16 * getMapVisibleOriginY(),
++                   leader ? mSquad_Leader->mPosX - mMapTile_DrawX + 8 : -1,
++                   leader ? mSquad_Leader->mPosY - mMapTile_DrawY - 10 : -1,
 +                   mSquad_Selected, mSquad_Grenades[team], mSquad_Rockets[team],
 +                   word_3AC2D[0], word_3AC2D[1], word_3AC2D[2],
 +                   mSquads_TroopCount[0], mSquads_TroopCount[1], mSquads_TroopCount[2],
-+                   mGUI_Sidebar_MapButton_Prepared && leader && !mPhase_Finished,
++                   mGUI_Sidebar_MapButton_Prepared && leader && !mPhase_Finished && !mVersionCurrent->isDemo(),
 +                   mSquad_CurrentWeapon[team], mInput_Enabled && !mPhase_Finished };
 +                EM_ASM({
 +                    if (globalThis.CFPad)
@@ -70,17 +142,37 @@ index ed8ea1c..cb7cc23 100644
                  Mouse_DrawCursor();
              }
          }
-@@ -2160,6 +2193,9 @@ void cFodder::Phase_Map_Overview_Show()
+@@ -2160,6 +2207,19 @@ void cFodder::Phase_Map_Overview_Show()
      mGraphics->PaletteSetOverview();
      mSurfaceMapOverview->Save();
      mGraphics->SetImage(mSurfaceMapOverview);
 +#ifdef __EMSCRIPTEN__
 +    EM_ASM({ if (globalThis.CFPad) CFPad.overview(true); });
++    // The original map fills a square buffer with asymmetric black padding.
++    // Present its real rectangle and refresh only when the native marker blinks.
++    const auto presentMap = [&](bool first) {
++        EM_ASM({
++            if (globalThis.CFPhone) CFPhone.plan(HEAPU8, $0, $1, $2, $3, $4, $5, $6, $7);
++        }, mSurfaceMapOverview->GetSurfaceBuffer(), mSurfaceMapOverview->webPalette(),
++            mSurfaceMapOverview->GetWidth(), 16 * mSurfaceMapLeft, 16 * mSurfaceMapTop,
++            int(mMapLoaded->getWidth()) * 16, int(mMapLoaded->getHeight()) * 16, first);
++    };
++    presentMap(true);
 +#endif
  
      do
      {
-@@ -2190,6 +2226,9 @@ void cFodder::Phase_Map_Overview_Show()
+@@ -2184,12 +2244,19 @@ void cFodder::Phase_Map_Overview_Show()
+ 
+         if (mPhase_Aborted)
+             break;
++#ifdef __EMSCRIPTEN__
++        if (word_3A016 == 1 || word_3A016 == 16)
++            presentMap(false);
++#endif
+         Video_Sleep(mSurfaceMapOverview, true);
+ 
+     } while (Mouse_Button_Left_Toggled() < 0);
  
      mSurfaceMapOverview->Restore();
      mGraphics->SetImageOriginal();
@@ -90,6 +182,135 @@ index ed8ea1c..cb7cc23 100644
  
      mPhase_Aborted = false;
      mPhase_Paused = false;
+@@ -3602,6 +3669,10 @@ void cFodder::WonGame()
+     if (mParams->mSinglePhase)
+         return;
+ 
++#ifdef __EMSCRIPTEN__
++    EM_ASM({ if (globalThis.CFPhone) CFPhone.scene("victory", $0, $1); },
++        int(mGame_Data.mMission_Number), int(mGame_Data.mMission_Phase));
++#endif
+     mMouseX = -1;
+     mMouseY = -1;
+ 
+diff --git a/Source/GUI_Element.cpp b/Source/GUI_Element.cpp
+index 61f8739..38cc1be 100644
+--- a/Source/GUI_Element.cpp
++++ b/Source/GUI_Element.cpp
+@@ -21,6 +21,9 @@
+  */
+ 
+ #include "stdafx.hpp"
++#ifdef __EMSCRIPTEN__
++#include <emscripten.h>
++#endif
+ #include "MenuPresentation.hpp"
+ 
+ #include <cctype>
+@@ -1649,9 +1652,47 @@ std::string SelectSingleMap(cFodder& game, const std::vector<std::string>& maps)
+ }
+ }
+ 
++#ifdef __EMSCRIPTEN__
++static std::string PhoneFiles(cFodder& game, const std::vector<sSavedGame>& files, bool writing)
++{
++    EM_ASM({ CFPhone.filesBegin($0, UTF8ToString($1)); }, writing, game.mInput.c_str());
++    for (const auto& file : files) {
++        EM_ASM({
++            CFPhone.file(UTF8ToString($0), $1, $2, $3, $4, UTF8ToString($5));
++        }, file.mName.c_str(), int(file.mMissionNumber), int(file.mMissionPhase),
++           int(file.mTroopsAvailable), double(file.mTimestamp), file.mMissionName.c_str());
++    }
++    EM_ASM({ CFPhone.filesShow(); });
++    int action;
++    while (!(action = EM_ASM_INT({ return CFPhone.take(); }))) {
++        emscripten_sleep(20);
++        game.mWindow->Cycle();
++        game.eventsProcess();
++    }
++    const int index = EM_ASM_INT({ return CFPhone.selected; });
++    const bool valid = index >= 0 && size_t(index) < files.size();
++    game.mGUI_SaveLoadAction = 1;
++    if (action == 2 && writing) {
++        char buffer[64] = {};
++        EM_ASM({ stringToUTF8(CFPhone.name, $0, $1); }, buffer, sizeof(buffer));
++        game.mInput = buffer;
++        if (!game.mInput.empty()) game.mGUI_SaveLoadAction = 2;
++    } else if (valid && (action == GUI_SAVELOAD_DELETE || action == 2)) {
++        game.mGUI_SaveLoadAction = action;
++    }
++    return valid && game.mGUI_SaveLoadAction != 1 ? files[index].mFileName : "";
++}
++#endif
++
+ std::string cFodder::GUI_Select_File(const char *pTitle, const std::vector<sSavedGame> &pSave, const std::vector<std::string> &pMaps, bool pSaveDialog)
+ {
+     if (!pSaveDialog && pSave.empty()) return SelectSingleMap(*this, pMaps);
++#ifdef __EMSCRIPTEN__
++    if (pSaveDialog && EM_ASM_INT({ return globalThis.CFPhone ? 1 : 0; })) {
++        mPhase_Aborted = false;
++        return PhoneFiles(*this, pSave, false);
++    }
++#endif
+ 
+     mPhase_Aborted = false;
+     mGUI_SaveLoadAction = 0;
+@@ -1780,6 +1821,10 @@ std::string cFodder::GUI_Save_File(const char* pTitle, const std::vector<sSavedG
+     mGUI_Select_File_CurrentIndex = 0;
+     mGUI_Select_File_SelectedFileIndex = -1;
+     mGUI_Select_File_Count = (int16)pSave.size();
++#ifdef __EMSCRIPTEN__
++    if (EM_ASM_INT({ return globalThis.CFPhone ? 1 : 0; }))
++        return PhoneFiles(*this, pSave, true);
++#endif
+ 
+     const int16 OriginalShownItems = mGUI_Select_File_ShownItems;
+     if (mGUI_Select_File_ShownItems > 4)
+@@ -1882,6 +1927,19 @@ std::string cFodder::GUI_Save_File(const char* pTitle, const std::vector<sSavedG
+ 
+ bool cFodder::GUI_Confirm_Dialog(const std::string& pTitle, const std::string& pSubject, const std::string& pConfirmText)
+ {
++#ifdef __EMSCRIPTEN__
++    if (EM_ASM_INT({ return globalThis.CFPhone ? 1 : 0; })) {
++        EM_ASM({ CFPhone.confirmFile(UTF8ToString($0), UTF8ToString($1)); },
++            pTitle.c_str(), pSubject.c_str());
++        int result;
++        while (!(result = EM_ASM_INT({ return CFPhone.take(); }))) {
++            emscripten_sleep(20);
++            mWindow->Cycle();
++            eventsProcess();
++        }
++        return result == 2;
++    }
++#endif
+     mPhase_Aborted = false;
+     mGUI_SaveLoadAction = 0;
+     mGUI_Select_File_String_Input_Callback = 0;
+diff --git a/Source/Intro.cpp b/Source/Intro.cpp
+index 2ea3f32..6a8e8db 100644
+--- a/Source/Intro.cpp
++++ b/Source/Intro.cpp
+@@ -21,6 +21,9 @@
+  */
+ 
+ #include "stdafx.hpp"
++#ifdef __EMSCRIPTEN__
++#include <emscripten.h>
++#endif
+ #include "VideoMPEG.hpp"
+ 
+ void cFodder::Intro_OpenFodder() {
+@@ -108,6 +111,10 @@ void cFodder::Intro_Main() {
+ 		mVersionPlatformSwitchDisabled = true;
+ 
+ 		if (!mParams->mSkipIntro) {
++#ifdef __EMSCRIPTEN__
++    EM_ASM({ if (globalThis.CFPhone) CFPhone.scene("intro", $0, $1); }, int(mGame_Data.mMission_Number), int(mGame_Data.mMission_Phase));
++#endif
++
+ 			mWindow->SetScreenSize(mVersionCurrent->GetSecondScreenSize());
+ 
+ #ifdef OPENFODDER_ENABLE_FFMPEG
 diff --git a/Source/Mouse.cpp b/Source/Mouse.cpp
 index b560530..332a43c 100644
 --- a/Source/Mouse.cpp
@@ -155,7 +376,7 @@ index b560530..332a43c 100644
          mGraphics->Mouse_DrawCursor();
  }
 diff --git a/Source/Recruits.cpp b/Source/Recruits.cpp
-index 63fdd3c..78c5b6d 100644
+index 63fdd3c..a2691e7 100644
 --- a/Source/Recruits.cpp
 +++ b/Source/Recruits.cpp
 @@ -21,6 +21,9 @@
@@ -168,7 +389,59 @@ index 63fdd3c..78c5b6d 100644
  
  const struct sRecruit mRecruits[] = {
      //{ "SEGRA ", 2, -1, 4 },
-@@ -2193,16 +2196,19 @@ bool cFodder::Recruit_Check_Buttons_SaveLoad()
+@@ -1313,6 +1316,13 @@ bool cFodder::Recruit_Loop()
+ 
+     mMouse_Exit_Loop = false;
+ 
++#ifdef __EMSCRIPTEN__
++    EM_ASM({ if (globalThis.CFPhone) CFPhone.scene("camp", $0, $1, $2, $3, $4); },
++        int(mGame_Data.mMission_Number), int(mGame_Data.mMission_Phase),
++        int(mGame_Data.mGamePhase_Data.mSoldiers_Available), int(mGame_Data.mRecruits_Available_Count),
++        mGame_Data.mMission_Number > 0 && mGame_Data.mMission_Number <= 24 &&
++        !mMission_Save_Blocked[mGame_Data.mMission_Number - 1]);
++#endif
+     mSurfaceRecruit->copyFrom(mSurface);
+     mInterruptCallback = [this]()
+     {
+@@ -1332,6 +1342,10 @@ bool cFodder::Recruit_Loop()
+             mSurface->palette_FadeTowardNew();
+ 
+         mSurfaceRecruit->copyFrom(mSurface);
++#ifdef __EMSCRIPTEN__
++        EM_ASM({ if (globalThis.CFPhone) CFPhone.hill(HEAPU8, $0, $1, $2); },
++            mSurface->GetSurfaceBuffer(), mSurface->webPalette(), mSurface->GetWidth());
++#endif
+     };
+ 
+     for (;;)
+@@ -1341,6 +1355,15 @@ bool cFodder::Recruit_Loop()
+             Recruit_Update_Actors();
+         }
+ 
++#ifdef __EMSCRIPTEN__
++        const int action = EM_ASM_INT({ return globalThis.CFPhone ? CFPhone.take() : 0; });
++        if (action) {
++            mRecruit_Button_Load_Pressed = action == 2 ? -1 : 0;
++            mRecruit_Button_Save_Pressed = action == 3 ? -1 : 0;
++            mMouse_Exit_Loop = false;
++            break;
++        }
++#endif
+         if (mMouse_Exit_Loop)
+         {
+             mMouse_Exit_Loop = false;
+@@ -1357,6 +1380,10 @@ bool cFodder::Recruit_Loop()
+     }
+ 
+     mRecruit_Screen_Active = false;
++#ifdef __EMSCRIPTEN__
++    EM_ASM({ if (globalThis.CFPhone) CFPhone.leaving(); });
++#endif
++
+ 
+     mMouseSpriteNew = eSprite_pStuff_Mouse_Cursor;
+     mMouseCursor_Enabled = 0;
+@@ -2193,16 +2220,19 @@ bool cFodder::Recruit_Check_Buttons_SaveLoad()
      mRecruit_Button_Load_Pressed = 0;
      mRecruit_Button_Save_Pressed = 0;
  
@@ -192,6 +465,71 @@ index 63fdd3c..78c5b6d 100644
  
          if (mMission_Save_Blocked[mGame_Data.mMission_Number - 1])
              return false;
+diff --git a/Source/Service.cpp b/Source/Service.cpp
+index 4d00ce2..c0e5181 100644
+--- a/Source/Service.cpp
++++ b/Source/Service.cpp
+@@ -21,11 +21,18 @@
+  */
+ 
+ #include "stdafx.hpp"
++#ifdef __EMSCRIPTEN__
++#include <emscripten.h>
++#endif
+ 
+ void cFodder::Service_Show() {
+     if (mParams->mSkipService)
+         return;
+ 
++
++#ifdef __EMSCRIPTEN__
++    EM_ASM({ if (globalThis.CFPhone) CFPhone.scene("service", $0, $1); }, int(mGame_Data.mMission_Number), int(mGame_Data.mMission_Phase));
++#endif
+     word_82176 = 0;
+ 
+ 	mWindow->SetScreenSize(mVersionCurrent->GetScreenSize());
+diff --git a/Source/Sprites/Sprite_Core.cpp b/Source/Sprites/Sprite_Core.cpp
+index 2100bf2..5a761c5 100644
+--- a/Source/Sprites/Sprite_Core.cpp
++++ b/Source/Sprites/Sprite_Core.cpp
+@@ -21,6 +21,9 @@
+  */
+ 
+ #include "stdafx.hpp"
++#ifdef __EMSCRIPTEN__
++#include <unordered_map>
++#endif
+ 
+ namespace {
+ 
+@@ -360,6 +363,27 @@ void cFodder::Sprite_Draw_Frame(sSprite* pDi, int16 pSpriteType, int16 pFrame, c
+ 
+     mVideo_Draw_PosY = (int16)((SheetData->mModY + pDi->mPosY) - mVideo_Draw_Rows - pDi->mHeight - mMapTile_DrawY);
+     mVideo_Draw_PosY += 0x10;
++#ifdef __EMSCRIPTEN__
++    if (mPhase_In_Progress && !pDestination && !mPhase_Finished) {
++        struct Position { int tick = -1, kind = -1, x = 0, y = 0, dx = 0, dy = 0; };
++        static std::unordered_map<const sSprite*, Position> history;
++        static int lastTick = -1;
++        const int tick = mMission_EngineTicks;
++        if (tick < lastTick || history.size() > 1024) history.clear();
++        lastTick = tick;
++        auto& h = history[pDi];
++        if (tick != h.tick || h.kind != pDi->mSpriteType) {
++            const int dx = int(pDi->mPosX) - h.x, dy = int(pDi->mPosY) - h.y;
++            const bool continuous = tick == h.tick + 1 && h.kind == pDi->mSpriteType
++                && std::abs(dx) <= 10 && std::abs(dy) <= 10;
++            h = {tick, pDi->mSpriteType, pDi->mPosX, pDi->mPosY,
++                 continuous ? dx : 0, continuous ? dy : 0};
++        }
++        const int remaining = 3 - std::min(3, int(mPhase_InterruptTicks));
++        mVideo_Draw_PosX -= std::lround(h.dx * remaining / 3.0);
++        mVideo_Draw_PosY -= std::lround(h.dy * remaining / 3.0);
++    }
++#endif
+ 
+     if (Sprite_OnScreen_Check()) {
+         pDi->mWasDrawn = 1;
 diff --git a/Source/Sprites/Sprite_Effects.cpp b/Source/Sprites/Sprite_Effects.cpp
 index 7cd2bed..bc5089b 100644
 --- a/Source/Sprites/Sprite_Effects.cpp

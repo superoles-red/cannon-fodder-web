@@ -9,13 +9,25 @@ WEB = Path(__file__).resolve().parents[1] / 'web'
 
 
 class LocalFiles(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.ids = set()
+        self.resources = set()
+
     def handle_starttag(self, tag, attributes):
+        names = [k for k, _ in attributes]
+        assert len(names) == len(set(names)), f'Duplicate attribute on {tag}'
         for key, value in attributes:
+            if key == 'id':
+                assert value not in self.ids, f'Duplicate id {value}'
+                self.ids.add(value)
             if key in ('href', 'src') and value and ':' not in value:
+                self.resources.add(value)
                 assert (WEB / urlsplit(value).path).is_file(), f'Missing {value}'
 
 
-LocalFiles().feed((WEB / 'index.html').read_text())
+page = LocalFiles()
+page.feed((WEB / 'index.html').read_text())
 engine = WEB / 'engine'
 assert (engine / 'OpenFodder.wasm').read_bytes()[:8] == b'\0asm\1\0\0\0'
 for name in ('title.png', 'briefing-frame.png', 'icon-192.png', 'icon-512.png'):
@@ -27,9 +39,12 @@ for name in ('CFCOVER.DAT', 'CANNON2.DAT', 'Cannon Fodder.ofc', 'Cannon Fodder 2
 assert 'CF_ENG.DAT' not in loader, 'Retail archive included in preload manifest'
 assert b'\x6f\x15\x00\x00\x09INT26.VOC' not in assets, 'Retail archive embedded in demo package'
 assert not any(p.name.lower() == 'cf_eng.dat' or p.suffix.lower() in ('.exe', '.zip', '.smp', '.amf') for p in WEB.rglob('*'))
-assert 'CFPad.frame' in loader and 'CFPad.poll' in loader, 'Browser bridge missing'
+for hook in ('CFPad.frame', 'CFPad.poll', 'CFPad.terrain', 'CFPhone.scene', 'CFPhone.filesShow', 'CFPhone.plan'):
+    assert hook in loader, f'Browser bridge missing {hook}'
 assert '/Users/' not in loader and '/private/tmp/' not in loader, 'Absolute build path'
 worker = (WEB / 'sw.js').read_text()
+for asset in page.resources:
+    assert f"'{asset}'" in worker, f'Missing offline entry for {asset}'
 for item in re.findall(r"'([^']+[.](?:png|css|js|html|wasm|data|webmanifest)(?:[?]v=\d+)?)'", worker):
     assert (WEB / urlsplit(item).path).is_file(), f'Missing offline resource {item}'
 packages = list((WEB / 'campaigns').iterdir())
