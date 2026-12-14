@@ -10,6 +10,9 @@
   const fresh = () => ({version:1,part,current:null,archive:{},record:{},started:false,complete:false});
   const mission = s => s.mMissionNumber, phase = s => s.mMission_Phase;
   let part, key, route, mode, missions, data, current, payload, revision;
+  // Replaying a recorded pointer stream requires the original SDL size.
+  // v9 and earlier used 34 rows. New battles have room for tall phones.
+  let rows=40;
   let verified = 0, recovering = false;
   const checks = new Map();
   let journal, resume = false, playing = false, cursor = 0, position = 0, ready = false, test = false;
@@ -79,7 +82,8 @@
       phase(s) === 1 && mission(s) <= mission(d.current));
   }
   function validJournal(j,profile=data) {
-    return j && j.format===1 && j.token===profile.token && profile.started && !profile.complete &&
+    return j && j.format===1 && (j.rows===undefined || j.rows===34 || j.rows===40) &&
+      j.token===profile.token && profile.started && !profile.complete &&
       validInt(j.ticks,1,150000) && validInt(j.hash,-2147483648,2147483647) &&
       Array.isArray(j.seed) && j.seed.length===6 && j.seed.every(n=>validInt(n,-32768,32767)) &&
       Array.isArray(j.events) && j.events.length <= j.ticks*3 && j.events[0]?.[0]===0 &&
@@ -109,6 +113,10 @@
       mode = 'practice';
       args.push('--mission',String(route.number),'--phase',String(route.step),'--skiphill','--skipbriefing');
     } else if (route?.mode==='replay') mode = 'replay';
+    if (mode==='story') {
+      const saved=read(key+'-battle'), profile=read(key);
+      if (profile && validJournal(saved,profile)) rows=saved.rows ?? 34;
+    }
     if (route || mode!=='story') args.push('--skipintro');
     document.getElementById('test-mode').checked = test;
   }
@@ -176,7 +184,7 @@
       return journal.ticks;
     }
     checks.clear();
-    journal = {format:1,token:data.token,seed:Array.from(values),events:[],ticks:0};
+    journal = {format:1,rows,token:data.token,seed:Array.from(values),events:[],ticks:0};
     data.started = true;
     write();
     return 0;
@@ -408,7 +416,7 @@
     invalid(){ invalidated=true; warn(); },
     advance(){ ready=true; },
     take(){ const v=ready; ready=false; return v; },
-    get resume(){return resume;}, get payload(){return payload;}, get mode(){return mode;},
+    get rows(){return rows;},get resume(){return resume;}, get payload(){return payload;}, get mode(){return mode;},
     get missions(){return missions;}, get data(){return data;}, get current(){return current;},
     get test(){return test;},get route(){return route;},get part(){return part;}};
 })();

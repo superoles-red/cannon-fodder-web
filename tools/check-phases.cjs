@@ -24,6 +24,16 @@ const id=/2[.]zip$/i.test(zip)?2:1;
     await page.evaluate(item=>CFRun.restart({...item,mode:'practice'}),item);
     await loading;
     await page.locator('#squad').waitFor();
+    // Alternate orientation and aspect ratio within each campaign.
+    const [width,height]=[[390,844],[844,390],[360,800],[800,360],[768,1024],[1024,768]][(total+offset*2)%6];
+    await page.setViewportSize({width,height});
+    await page.waitForFunction(([w,h])=>{
+      const f=CFPad.view;
+      if (!f || Math.abs(f.scale-Math.min(w/272,h/200))>.0001) return false;
+      const span=(start,extent,length)=>(Math.min(length,start+extent*f.scale)-Math.max(start,0))/f.scale;
+      return span(f.l,f.mw,w)>=Math.min(272,CFPad.state.mapW)-1 &&
+             span(f.t,f.mh,h)>=Math.min(200,CFPad.state.mapH)-1;
+    },[width,height],{timeout:3500});
     const state=await page.evaluate(()=>{
      const {mission,phase}=document.querySelector('#mode-label').dataset;
      return [Module.gameId,CFRun.mode,+mission,+phase,CFPad.state.mapW,CFPad.state.mapH];

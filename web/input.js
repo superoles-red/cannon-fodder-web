@@ -7,7 +7,9 @@
   const squad = el('squad'), others = [el('other-a'), el('other-b')];
   const menu = el('menu-key'), shade = el('shade');
   const weapons = [el('grenade'), el('rocket')];
-  const area = 1.5;
+  // 320x200 PC screen minus the 48px squad panel. Fit the complete
+  // reference field, even if the device is much taller than it is wide.
+  const fieldWidth=272, fieldHeight=200;
   const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
   const save = (key, value) => { try { localStorage.setItem('cf-' + key, value); } catch {} };
   const read = key => { try { return localStorage.getItem('cf-' + key); } catch {} };
@@ -133,10 +135,15 @@
     const {mapW,mapH,cameraX,cameraY,size} = displayed;
     const w = screenW, h = screenH;
     const mw = clamp(mapW - cameraX,1,size), mh = clamp(mapH - cameraY,1,size);
-    const scale = Math.max(Math.sqrt(w*h / (272*200*area)),w/size,h/size);
+    const scale = Math.min(w/fieldWidth,h/fieldHeight);
     // Clamp in world space first. Reserve space under the controls only at
     // real map edges, never along a moving edge of the engine's render buffer.
-    const offset = (length,full,world,camera,before,after) => {
+    const offset = (length,full,world,camera,before,after,minimum) => {
+      // Spend only the extra space on HUD clearance. Even at a corner
+      // reflected terrain must never displace the original field.
+      const spare = Math.max(0,length-Math.min(minimum,full)*scale);
+      before = Math.min(before,spare);
+      after = Math.min(after,spare);
       const far = length - after - full*scale;
       const start = far > before ? (far+before)/2 : clamp(length/2-world*scale,far,before);
       const origin = Math.round(start*devicePixelRatio)/devicePixelRatio;
@@ -145,10 +152,13 @@
       const buffer = (margin,distance) => Math.max(0,margin+(3-Math.abs(3-distance))*scale);
       const lower = camera+size<full ? length-size*scale-buffer(after,full-camera-size) : -Infinity;
       const upper = camera>0 ? buffer(before,camera) : Infinity;
+      // A pre-v10 battle or a very long screen may exceed the native
+      // surface. Centre the buffer instead of zooming in on both axes.
+      if (lower>upper) return (length-size*scale)/2;
       return clamp(origin+camera*scale,lower,upper);
     };
-    const l = offset(w,mapW,focus.x,cameraX,pad.left,pad.right);
-    const top = offset(h,mapH,focus.y,cameraY,pad.top,pad.bottom);
+    const l = offset(w,mapW,focus.x,cameraX,pad.left,pad.right,fieldWidth);
+    const top = offset(h,mapH,focus.y,cameraY,pad.top,pad.bottom,fieldHeight);
     if (presenting) {
       shiftX=align(cameraX,view?.baseX,l,w,size,scale);
       shiftY=align(cameraY,view?.baseY,top,h,size,scale);
@@ -185,8 +195,11 @@
   const pad = {top:0,bottom:0,left:0,right:0};
   function measureControls() {
     const compact = screenW>=520 && screenW>screenH;
-    pad.left = Math.max(18,parseFloat(getComputedStyle(el('map')).left)+6);
-    pad.right = Math.max(18,parseFloat(getComputedStyle(menu).right)+6);
+    // Wide displays have extra room at the sides instead of below the
+    // squad. Leave the two corner controls outside the playable edge.
+    const side = compact ? Math.min(122,(screenW - fieldWidth*screenH/fieldHeight)/2) : 0;
+    pad.left = Math.max(18,side,parseFloat(getComputedStyle(el('map')).left)+6);
+    pad.right = Math.max(18,side,parseFloat(getComputedStyle(menu).right)+6);
     pad.top = menu.offsetTop + Math.max(46,menu.offsetHeight) + 12;
     if (hud.hidden) pad.bottom = compact ? 76 : 116;
     else if (drawer.hidden) pad.bottom = Math.max(0,screenH - Math.min(el('groups').offsetTop,el('rocket').offsetTop)) + 10;

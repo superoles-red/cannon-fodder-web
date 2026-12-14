@@ -498,7 +498,10 @@ html,body,#player,#screen,#stage { overflow:clip; }
 #hub.files-view p:empty { display:none; }
 #hub.files-view p { overflow-wrap:anywhere; }
 #player #hub #new-campaign { margin-top:8px; color:#ffcf9b; }
-#player #hub .danger { background:#682e23; color:#fff0cd; }
+#player #hub #confirm.reset-next { color:#ff7465; background:#21100d; }
+#player #hub #confirm.danger {
+  min-height:62px; font-size:clamp(20px,5.8vw,24px); background:#832d23; color:#fff0cd;
+}
 #player #hub .danger:disabled { opacity:.48; }
 @media (orientation:landscape) and (min-width:520px) {
   #groups { flex-direction:row; align-items:flex-end; }

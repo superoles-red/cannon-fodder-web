@@ -107,7 +107,8 @@
       final.classList.add('danger');
       setTimeout(()=>{final.disabled=false;},850);
     },records);
-    el('confirm').textContent=t('Далее','Next');
+    el('confirm').textContent=t('Сбросить','Reset');
+    el('confirm').classList.add('reset-next');
     saveButton('save-first',resetCampaign);
   }
   const test=el('test-mode');
@@ -153,6 +154,8 @@
       if (b.disabled) b.setAttribute('aria-label',number(n)+' '+title(item.Name)+'. '+status);
       else b.append(node('small',status));
     });
+    if (!run.test && !data.complete && step>1 && data.archive[at])
+      action(footer,'retry-mission',t('Начать миссию заново','Restart mission'),()=>restartMission(missions));
     if (!run.test && at>2) requestAnimationFrame(()=>el('mission-'+at)?.scrollIntoView({block:'center'}));
   }
   // The roster can open while the recruitment palette is still fading in.
@@ -217,12 +220,8 @@
     tabs.append(node('small',label(n,p)));
     body.append(node('h2',title(run.missions[n-1].Phases[p-1].Name)));
     if(status<=0) {
-      body.append(node('p',story ? t('Можно повторить этап с прежним составом. Резерв не уменьшится.',
-        'Retry with the original squad and reserve.') : t('Кампания не изменилась.','Campaign unchanged.')));
       if (status===-1 && story) saveButton('save-first',reopen);
       action(footer,'try-again',t('Повторить этап','Retry phase'),()=>run.retry(),'primary');
-      if (story && p>1 && run.data.archive[n])
-        action(footer,'retry-mission',t('Начать миссию заново','Restart mission'),()=>restartMission(reopen));
     } else {
       const troops=run.alive(report.end), fallen=(report.end.mHeroes||[]).slice(report.entry?.mHeroes?.length||0);
       if(fallen.length) body.append(node('p',t('Погибли · ','Fallen · ')+fallen.map(v=>run.names[v.mRecruitID]).join(', ')));
@@ -236,7 +235,8 @@
         },'primary');
       if (practice) action(footer,'try-again',t('Повторить этап','Retry phase'),()=>run.retry());
     }
-    action(footer,'report-home',story?t('В лагерь','Back to camp'):t('К миссиям','Missions'),()=>exit(!story));
+    const toList = status===0 || !story;
+    action(footer,'report-home',toList?t('К миссиям','Missions'):t('В лагерь','Back to camp'),()=>exit(toList));
   }
   const replacement=legacy=>t('Текущее прохождение этой части будет заменено. Другие части и исходные записи сохранятся.',
     'Replace this campaign only. Other games and original saves stay intact.') +

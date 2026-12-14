@@ -58,7 +58,6 @@
     CFText.language = document.documentElement.lang = code;
     for (const [node,ru] of labels) node.textContent = t(ru,node.dataset.en);
     select('language',code);
-    el('back').textContent = t('К выбору игр','Choose game');
     el('menu-close').setAttribute('aria-label',t('Закрыть','Close'));
     el('menu-layer').setAttribute('aria-label',t('Меню','Menu'));
     render();
@@ -74,7 +73,7 @@
     options.showModal();
     options.querySelector('.settings-body').scrollTop = 0;
   }
-  el('preferences').onclick = el('game-options').onclick = settings;
+  el('game-options').onclick = settings;
   el('settings-done').onclick = () => options.close();
 
   // iOS WebKit has its own pinch gesture. Chromium synthesizes a context menu

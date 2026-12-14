@@ -33,11 +33,13 @@ async function run() {
     await page.goto(root);
     await el('import').waitFor();
     await el('file').setInputFiles([first,second]);
-    await tap('sequel');
+    await camp(1);
+    assert.equal(await el('preferences').count(),0);
+    await tap('menu-key','back');
     await camp(2);
     await page.goto(root);
     await camp(2);
-    await tap('menu-key','back','retail');
+    await tap('menu-key','back');
     await camp(1);
     await page.goto(root+'?manage');
     await el('sequel').waitFor();
@@ -97,8 +99,15 @@ async function run() {
     await el('squad').waitFor();
     assert.equal(await page.evaluate(()=>CFRun.route?.recovery?.tick),checkpoint);
     assert.deepEqual(await page.evaluate(()=>CFRun.current.mMission_Troops),saved.profile.current.mMission_Troops);
+    await el('canvas').focus();
+    await page.keyboard.press('Escape');
+    await el('try-again').waitFor();
+    assert.equal(await page.locator('#hub-body p').count(),0);
+    assert.deepEqual(await page.locator('#hub-foot button').allTextContents(),['Повторить этап','К миссиям']);
+    await tap('report-home');
+    await el('mission-1').waitFor();
     assert.deepEqual(errors,[]);
-    console.log('PASS',engine,'last game, file export, import, sharing, skip and verified fallback');
+    console.log('PASS',engine,'last game, file export, import, sharing, skip, verified fallback and phase failure');
   } finally { await browser.close(); }
 }
 run().catch(error=>{console.error(error);process.exitCode=1;});

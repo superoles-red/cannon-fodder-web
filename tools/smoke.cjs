@@ -155,9 +155,11 @@ async function run() {
       assert.equal(await page.locator('#sound').getAttribute('type'),'range');
       assert.equal(await page.locator('#new-campaign').innerText(),'Сбросить прогресс');
       await page.locator('#new-campaign').tap();
+      assert.equal(await page.locator('#confirm.reset-next').innerText(),'Сбросить');
       await page.waitForTimeout(310);
       await page.locator('#confirm').tap();
       assert(await page.locator('#confirm').isDisabled(),'Second reset step accepts an accidental double tap');
+      assert.equal(await page.locator('#confirm.danger').innerText(),'Сбросить прогресс');
       for (const id of ['hub-back','hub-back','menu-close','advance','hub-back','missions'])
         await page.locator('#'+id).tap();
       assert.equal(await page.locator('#hub-body .entry').count(),24);

@@ -105,6 +105,10 @@
   }
   globalThis.CFShare={zip,download,supports,send,link,url:publicURL};
 
+  function switchLabel(part) {
+    byId('back').textContent=part && games.size===2 ?
+      CFPackages[3-part].name : t('К выбору игр','Choose game');
+  }
   function refreshLaunch() {
     byId('banner').hidden = games.size > 0;
     retailButton.hidden = !games.has(1);
@@ -200,7 +204,7 @@
             else {
               let last;
               try { last = Number(localStorage.getItem(lastPartKey)); } catch {}
-              if (games.has(last)) launch = last;
+              if (games.size) launch = games.has(last) ? last : 1;
             }
           }
         }
@@ -239,7 +243,9 @@
       navigator.storage?.persist?.().catch(() => {});
       refreshLaunch();
       status.textContent = storageWarning;
-      if (games.size === 1) launch = pending[0].part;
+      // The first selected ZIP starts immediately. Adding the missing
+      // game from camp should take the player straight into that part.
+      launch = pending[0].part;
     } catch (error) { status.textContent = error.message; }
     fileInput.value = '';
     lock(false);
@@ -259,6 +265,7 @@
       return;
     }
     started = true;
+    switchLabel(part);
     byId('launcher').hidden = true;
     byId('player').hidden = false;
     gameStatus.textContent = t('Загрузка игры…','Loading game…');
@@ -267,13 +274,15 @@
     if (part === 2 && titleURL) byId('loading').querySelector('img').src = titleURL;
     player.append(byId('options'));
     const args = ['--window', '--window-scale', '1', '--pc', '--alternate-mouse',
-      '--columns', '37', '--rows', '34',
       '--campaign', part ? CFPackages[part].name : 'PC Format'];
     if (part) CFRun.prepare(part,args);
+    // The left three tile columns belong to the original PC sidebar.
+    const rows=part ? CFRun.rows : 40;
+    args.push('--columns',String(rows+3),'--rows',String(rows));
     if (!byId('intro').checked && !args.includes('--skipintro')) args.push('--skipintro');
     window.Module = {
       canvas, gameId: part, arguments: args,
-      locateFile: name => new URL('engine/' + name + '?v=9', document.baseURI).href,
+      locateFile: name => new URL('engine/' + name + '?v=10', document.baseURI).href,
       preRun: [function (mod) {
         if (!part) return;
         const base = part === 1 ? '/Data/Dos_CD' : '/Data/Dos2_CD';
@@ -297,7 +306,7 @@
       onAbort(reason) { console.error(reason); fail(t('Движок остановился.','The game engine stopped.')); }
     };
     const script = document.createElement('script');
-    script.src = 'engine/OpenFodder.js?v=9';
+    script.src = 'engine/OpenFodder.js?v=10';
     script.onerror = () => fail(t('Не удалось загрузить движок.','Could not load the game engine.'));
     document.body.append(script);
   }
@@ -319,7 +328,10 @@
   returnGame.onclick=returnToGame;
   byId('back').onclick=()=>{
     if (gameStatus.dataset.failed) return location.replace(location.pathname+'?manage');
-    if (Module.gameId) CFRun.flush();
+    if (Module.gameId) {
+      CFRun.flush();
+      if (games.size===2) return start(3-Module.gameId);
+    }
     // Keep this engine and its in-memory game available even when only
     // one campaign was imported or this tab used a private launch link.
     player.append(launcher);
@@ -350,6 +362,7 @@
   window.addEventListener('cf-language',() => {
     updateFullscreen();
     if (offline !== null) storageStatus(offline);
+    switchLabel(window.Module?.gameId);
     if (!launcher.hidden) refreshLaunch();
   });
   document.addEventListener('fullscreenchange', updateFullscreen);
