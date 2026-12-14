@@ -9,14 +9,15 @@
   <link rel="icon" href="icon-192.png">
   <link rel="apple-touch-icon" href="icon-192.png">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="style.css?v=6">
+  <link rel="preload" href="panel.woff" as="font" type="font/woff" crossorigin>
+  <link rel="stylesheet" href="style.css?v=7">
   <script defer src="packages.js"></script>
   <script defer src="localization.js?v=6"></script>
-  <script defer src="phone.js?v=6"></script>
+  <script defer src="phone.js?v=7"></script>
   <script defer src="career.js?v=6"></script>
-  <script defer src="campaign-ui.js?v=6"></script>
-  <script defer src="input.js?v=6"></script>
-  <script defer src="app.js?v=6"></script>
+  <script defer src="campaign-ui.js?v=7"></script>
+  <script defer src="input.js?v=7"></script>
+  <script defer src="app.js?v=7"></script>
 </head>
 <body>
   <main id="launcher" aria-label="Запуск Cannon Fodder">
@@ -53,18 +54,18 @@
     <div id="stage" hidden>
       <canvas id="scenery" width="272" height="176" aria-hidden="true"></canvas>
       <div id="scene-content">
+        <img id="camp-title" alt="" src="title.png">
         <section class="scene-art">
-          <div class="score-line"><span data-en="Home">Наши</span><canvas id="score" width="110" height="24"></canvas><span data-en="Away">Враги</span></div>
+          <canvas id="score" width="288" height="24"></canvas>
           <canvas id="hill" width="320" height="176"></canvas>
         </section>
         <section class="scene-copy">
           <div id="mission"></div>
           <h1 id="mission-name"></h1>
           <div id="objectives" class="frame" hidden></div>
-          <div id="reserves"></div>
           <div id="camp-actions">
             <button id="missions" data-en="Missions">Миссии</button>
-            <button id="personnel" data-en="My squad">Мой отряд</button>
+            <button id="personnel" data-en="Squad">Отряд</button>
             <button hidden id="load-game" type="button"><canvas width="16" height="24"></canvas><span data-en="Load">Загрузить</span></button>
             <button hidden id="save-game" type="button"><canvas width="16" height="24"></canvas><span data-en="Save">Сохранить</span></button>
           </div>
@@ -96,20 +97,26 @@
       <button id="menu-key">Меню</button>
       <div id="hud" hidden>
         <span id="mode-label" hidden></span>
-        <button id="map" aria-label="Карта"><canvas width="48" height="11"></canvas><span data-en="Map">Карта</span></button>
+        <button id="map" aria-label="Карта"><canvas width="48" height="11"></canvas></button>
         <button id="zoom" aria-label="Изменить площадь обзора">1,6×</button>
-        <button id="squad" aria-controls="drawer" aria-expanded="false"><canvas width="48" height="14"></canvas><span>Бойцы</span></button>
+        <div id="groups">
+          <button id="squad" aria-controls="drawer" aria-expanded="false">
+            <canvas width="48" height="14"></canvas><span></span>
+            <span id="drawer-close" data-en="Close">Закрыть</span>
+          </button>
+          <button id="other-a" hidden><canvas width="48" height="14"></canvas><span></span></button>
+          <button id="other-b" hidden><canvas width="48" height="14"></canvas><span></span></button>
+        </div>
         <button id="grenade" class="weapon" aria-label="Граната" aria-pressed="false"><canvas width="12" height="11"></canvas><span>0</span></button>
         <button id="rocket" class="weapon" aria-label="Ракета" aria-pressed="false"><canvas width="12" height="11"></canvas><span>0</span></button>
         <aside id="drawer" aria-label="Состав отрядов" hidden>
-          <button id="drawer-close" data-en="Close">Закрыть</button>
-          <canvas id="roster" width="48" height="58" aria-label="Эмблемы, снаряжение и имена бойцов"></canvas>
-          <p data-en="Tap names, then the emblem to split a squad.">Для разделения нажмите на имена, затем на эмблему.</p>
+          <canvas id="roster" width="48" height="58"></canvas>
+          <canvas id="roster-1" width="48" height="58" hidden></canvas>
+          <canvas id="roster-2" width="48" height="58" hidden></canvas>
         </aside>
       </div>
       <button data-en="Back to squad" id="close-map" hidden>К отряду</button>
     </nav>
-    <div id="part-title" hidden></div>
     <div id="career-warning" role="alert" hidden></div>
     <div id="restoring" hidden><progress></progress><span data-en="Resuming battle…">Возвращаемся в бой…</span></div>
     <div id="shade" hidden>
@@ -155,8 +162,9 @@
       <details id="manual">
         <summary data-en="How to play">Как играть</summary>
         <p data-en="Tap to move. Hold and drag to fire. To use a grenade or rocket, select the icon and tap the target. Tap the icon again to cancel.">Тап — идти. Удерживайте палец и ведите по экрану, чтобы стрелять. Для гранаты или ракеты нажмите значок и коснитесь цели. Чтобы отменить выбор, нажмите значок ещё раз.</p>
-        <p data-en="Tap Squad or pull the button up to open the list. Tap names and then the emblem to split a squad. Select another emblem to change squads. Move the groups together to rejoin.">Нажмите «Бойцы» или потяните кнопку вверх. Отметьте имена и нажмите на эмблему, чтобы отделить бойцов. Нажмите другую эмблему для смены группы. Для объединения направьте группы друг к другу.</p>
-        <p data-en="Progress saves automatically. Test mode opens every phase under Missions without affecting the campaign. On desktop use P to pause and M for the map.">Прогресс сохраняется автоматически. Режим тестирования открывает все этапы в разделе «Миссии» и не меняет кампанию. На компьютере P ставит игру на паузу, M открывает карту.</p>
+        <p data-en="Tap the highlighted emblem to open your squad. Tap names, then the emblem above them to split off a group. Tap a name again to deselect it.">Нажмите на эмблему активного отряда. Отметьте имена и нажмите на эмблему над ними, чтобы отделить группу. Повторное нажатие на имя снимает отметку.</p>
+        <p data-en="Switch between up to three squads by tapping their emblems. To regroup, tap a soldier from another squad on the map and let the groups meet. On desktop use 1, 2 and 3 to switch.">Переключайтесь между отрядами по эмблемам. Отрядов может быть до трёх. Для объединения коснитесь на поле бойца другой группы и дождитесь встречи. На компьютере для выбора отряда есть клавиши 1, 2 и 3.</p>
+        <p data-en="Progress saves automatically. Test mode opens every phase under All phases without affecting the campaign. On desktop use P to pause and M for the map.">Прогресс сохраняется автоматически. Режим тестирования открывает все этапы в разделе «Все этапы» и не меняет кампанию. На компьютере P ставит игру на паузу, M открывает карту.</p>
       </details>
     </section>
     <button class="primary" id="settings-done" data-en="Done">Готово</button>

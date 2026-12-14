@@ -49,20 +49,14 @@
       run.route.list=false;
       setTimeout(missions,40);
     }
-    el('part-title').hidden=false;
-    el('part-title').textContent=CFPackages[run.part].name;
     const replay=run.mode==='replay';
-    el('mission').textContent = replay ? t('Повтор · ','Replay · ')+label(m,p) : label(m,p);
-    if (!replay && run.data?.complete) {
-      el('mission').textContent=t('Кампания завершена','Campaign complete');
-      el('reserves').textContent=t('В строю ','Active ')+run.alive(run.current).length+
-        t(' · В резерве ',' · Reserve ')+run.current.mRecruits_Available_Count;
-      el('advance').textContent=t('Выбрать миссию','Choose mission');
-    } else {
-      el('advance').textContent = replay ? t('Переиграть','Replay') :
-        run.resume ? t('Продолжить бой','Resume battle') :
-        run.data?.started ? t('Продолжить','Continue') : t('Начать игру','Start game');
-    }
+    const finished=!replay && run.data.complete;
+    const advance=el('advance');
+    advance.textContent=finished ? t('Выбрать миссию','Choose mission') :
+      replay ? t('Переиграть','Replay') : run.resume ? t('Продолжить бой','Resume battle') :
+      run.data.started ? t('Продолжить','Continue') : t('В бой','Play');
+    advance.setAttribute('aria-label',advance.textContent+' · '+(finished ?
+      t('Кампания завершена','Campaign complete') : label(m,p)));
     el('missions').hidden=replay;
     el('personnel').hidden=replay;
     el('camp-actions').hidden=replay;
@@ -75,8 +69,8 @@
     el('restart-mission').hidden=!inBattle || !story || !run.data?.archive[run.current?.mMissionNumber] || run.current.mMission_Phase===1;
     el('new-campaign').hidden=!story || !inCamp;
     el('records').hidden=!inCamp || !story;
-    el('progress-note').textContent=story ? t('Прогресс сохраняется автоматически.','Progress saves automatically.') :
-      t('Прохождение кампании не изменится.','Campaign progress stays unchanged.');
+    el('progress-note').hidden=story;
+    el('progress-note').textContent=story?'':t('Кампания не изменится.','Campaign progress stays unchanged.');
     el('home').textContent = story ? t('В лагерь','Back to camp') : t('К миссиям','Missions');
   }
   const exit = (toList=false) => {
@@ -128,39 +122,62 @@
       b.disabled=!run.test&&!active&&!replay;
       if (active) b.setAttribute('aria-current','step');
       const status=run.test ? t('Этапов ','Phases ')+item.Phases.length :
-        active ? (data.started?t('Продолжить · Этап ','Continue · Phase '):t('Начать · Этап ','Start · Phase '))+step+'/'+item.Phases.length :
+        active ? (data.started?t('Продолжить','Continue'):t('Начать','Start'))+
+          (item.Phases.length>1?t(' · Этап ',' · Phase ')+step+'/'+item.Phases.length:'') :
         replay ? t('Пройдена · Повтор','Complete · Replay') :
         n<at ? t('Нет исходного состава','No initial squad on record') : t('Закрыта','Locked');
-      b.append(node('b',number(n)),node('strong',title(item.Name)),node('small',status));
+      b.append(node('b',number(n)),node('strong',title(item.Name)));
+      if (b.disabled) b.setAttribute('aria-label',number(n)+' '+title(item.Name)+'. '+status);
+      else b.append(node('small',status));
     });
     if (!run.test && at>2) requestAnimationFrame(()=>el('mission-'+at)?.scrollIntoView({block:'center'}));
   }
+  // The roster can open while the recruitment palette is still fading in.
+  function insignia() {
+    for (const icon of body.querySelectorAll('canvas[data-rank]')) {
+      const badge=run.badges[icon.dataset.rank];
+      if (badge) icon.getContext('2d').drawImage(badge,0,0);
+    }
+  }
   function soldiers(dead=false) {
     const save=run.current;
-    view(t('Мой отряд','My squad'),()=>hub.close(),'personnel');
+    view(t('Отряд','Squad'),()=>hub.close(),'personnel');
     const live=run.alive(save), lost=save.mHeroes||[];
     action(tabs,'survivors',t('В строю · ','Active · ')+live.length,()=>soldiers()).setAttribute('aria-pressed',String(!dead));
     action(tabs,'memorial',t('Память · ','Fallen · ')+lost.length,()=>soldiers(true)).setAttribute('aria-pressed',String(dead));
     if (dead&&!lost.length) body.append(node('p',t('Все бойцы живы.','No soldiers lost.')));
-    for(const person of dead?[...lost].reverse():live) {
+    const rows=dead?[...lost].reverse():live;
+    if (rows.length) {
+      const heading=node('div',undefined,'roll-head');
+      heading.append(node('span',t('Боец','Soldier')),node('span',t('Счёт','Kills')));
+      body.append(heading);
+    }
+    for(const person of rows) {
       const id=person.mRecruitID, record=run.data.record[id], rank=person.mRank;
-      const card=node('article');
-      const badge=run.badges[rank];
-      if (badge) {
-        const icon=badge.cloneNode();
-        icon.getContext('2d').drawImage(badge,0,0);
-        card.append(icon);
-      }
-      const info=node('div');
-      info.append(node('strong',run.names[id]),node('span',t('Звание ','Rank ')+(rank+1)+t(' · Личный счёт ',' · Kills ')+(person.mNumberOfKills??person.mKills)));
-      const stats=t('Миссии ','Missions ')+(record?.missions||0)+t(' · Этапы ',' · Phases ')+(record?.phases||0);
-      info.append(node('small',stats));
-      if (dead && record?.died) info.append(node('small',t('Погиб в миссии ','Fell in mission ')+record.died));
-      card.append(info);
+      const card=node('article'), name=run.names[id], kills=person.mNumberOfKills??person.mKills;
+      const details=node('div',undefined,'service-info');
+      details.hidden=true;
+      details.id='service-'+id;
+      const row=action(card,null,'',()=>{
+        details.hidden=!details.hidden;
+        row.setAttribute('aria-expanded',String(!details.hidden));
+        if (!details.hidden) card.scrollIntoView({block:'nearest'});
+      },'soldier');
+      row.setAttribute('aria-expanded','false');
+      row.setAttribute('aria-controls',details.id);
+      row.setAttribute('aria-label',name+', '+t('звание ','rank ')+(rank+1)+', '+t('личный счёт ','kills ')+kills);
+      const icon=node('canvas');
+      icon.width=icon.height=12;
+      icon.dataset.rank=String(rank);
+      row.append(icon,node('strong',name),node('b',String(kills)));
+      details.append(node('span',t('Звание ','Rank ')+(rank+1)),node('span',t('Миссии ','Missions ')+(record?.missions||0)),
+        node('span',t('Этапы ','Phases ')+(record?.phases||0)));
+      if (dead && record?.died) details.append(node('span',t('Погиб в миссии ','Fell in mission ')+record.died));
+      card.append(details);
       body.append(card);
     }
-    footer.append(node('span',t('В резерве ','Reserve ')+save.mRecruits_Available_Count+
-      (save.mMissionNumber<24?t(' · После миссии ещё 15 новобранцев',' · 15 new recruits after this mission'):'')));
+    insignia();
+    footer.append(node('span',t('Резерв ','Reserve ')+save.mRecruits_Available_Count));
   }
   function result(status,report) {
     CFPhone.leave();
@@ -184,7 +201,6 @@
         action(footer,'retry-mission',t('Начать миссию заново','Restart mission'),()=>restartMission(reopen));
     } else {
       const troops=run.alive(report.end), fallen=(report.end.mHeroes||[]).slice(report.entry?.mHeroes?.length||0);
-      body.append(node('p',t('В строю ','Active ')+troops.length+t(' · В резерве ',' · Reserve ')+report.end.mRecruits_Available_Count));
       if(fallen.length) body.append(node('p',t('Погибли · ','Fallen · ')+fallen.map(v=>run.names[v.mRecruitID]).join(', ')));
       if(report.finalPhase && report.entry) {
         const promoted=troops.filter(v=>v.mRank>(run.alive(report.entry).find(s=>s.mRecruitID===v.mRecruitID)?.mRank??v.mRank));
@@ -238,5 +254,5 @@
     badge.dataset.mission=number;
     badge.dataset.phase=step;
   }
-  globalThis.CFHub={camp,menu,missions,battle,result,restoring(value){ el('restoring').hidden=!value; }};
+  globalThis.CFHub={camp,menu,missions,battle,result,insignia,restoring(value){ el('restoring').hidden=!value; }};
 })();

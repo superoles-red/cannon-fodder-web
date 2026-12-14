@@ -23,7 +23,7 @@ index c7b6d96..dd204c1 100644
  	if (mParams->mSkipBriefing)
  		return 1;
 diff --git a/Source/Fodder.cpp b/Source/Fodder.cpp
-index c04de48..bf9016f 100644
+index c04de48..8d059af 100644
 --- a/Source/Fodder.cpp
 +++ b/Source/Fodder.cpp
 @@ -691,7 +691,7 @@ int16 cFodder::Phase_Loop()
@@ -72,16 +72,19 @@ index c04de48..bf9016f 100644
                          EM_ASM({ if (globalThis.CFPad) CFPad.terrain(HEAPU8, $0, $1, $2, $3, $4); },
                              mSurface->GetSurfaceBuffer(), mSurface->webPalette(), mSurface->GetWidth(),
                              mMapTile_DrawX, mMapTile_DrawY);
-@@ -847,7 +861,7 @@ void cFodder::Interrupt_Redraw()
+@@ -846,8 +860,9 @@ void cFodder::Interrupt_Redraw()
+                    word_3AC2D[0], word_3AC2D[1], word_3AC2D[2],
                     mSquads_TroopCount[0], mSquads_TroopCount[1], mSquads_TroopCount[2],
                     mGUI_Sidebar_MapButton_Prepared && leader && !mPhase_Finished && !mVersionCurrent->isDemo(),
-                    mSquad_CurrentWeapon[team], mInput_Enabled && !mPhase_Finished };
+-                   mSquad_CurrentWeapon[team], mInput_Enabled && !mPhase_Finished };
 -                EM_ASM({
++                   mSquad_CurrentWeapon[team], mInput_Enabled && !mPhase_Finished,
++                   !mMouseDisabled && mGUI_Sidebar_Setup < 0 };
 +                if (!mobileReplay) EM_ASM({
                      if (globalThis.CFPad)
                          CFPad.frame(HEAPU8, $0, $1, ...HEAP32.subarray($2 >> 2, ($2 >> 2) + $3));
                  }, mSidebar_Screen_Buffer, mSurface->webPalette(), info, sizeof(info) / sizeof(int));
-@@ -919,6 +933,12 @@ void cFodder::Phase_Loop_Interrupt()
+@@ -919,6 +934,12 @@ void cFodder::Phase_Loop_Interrupt()
          return;
  #endif
  
@@ -94,7 +97,7 @@ index c04de48..bf9016f 100644
      // Input disabled or Mission not paused?
      if (!mInput_Enabled || !mPhase_Paused)
      {
-@@ -3705,6 +3725,87 @@ void cFodder::WonGame()
+@@ -3705,6 +3726,87 @@ void cFodder::WonGame()
      mWindow->SetScreenSize(mVersionCurrent->GetScreenSize());
  }
  
@@ -182,7 +185,7 @@ index c04de48..bf9016f 100644
  void cFodder::Game_Setup()
  {
  
-@@ -3726,6 +3827,9 @@ void cFodder::Game_Setup()
+@@ -3726,6 +3828,9 @@ void cFodder::Game_Setup()
          exit(1);
      }
  
@@ -192,7 +195,7 @@ index c04de48..bf9016f 100644
      mPhase_TryAgain = true;
      mGraphics->Load_pStuff();
  }
-@@ -4418,6 +4522,9 @@ int16 cFodder::Mission_Loop()
+@@ -4418,6 +4523,9 @@ int16 cFodder::Mission_Loop()
              mVideo_Done = true;
          }
  
@@ -202,7 +205,7 @@ index c04de48..bf9016f 100644
          Phase_Prepare();
          mMusic_SlowVolumeDecrease = false;
  
-@@ -4426,6 +4533,22 @@ int16 cFodder::Mission_Loop()
+@@ -4426,6 +4534,22 @@ int16 cFodder::Mission_Loop()
              mKeyCode = 0;
              mPhase_In_Progress = false;
              Squad_Member_PhaseCount();
@@ -225,7 +228,7 @@ index c04de48..bf9016f 100644
              mPhase_TryingAgain = true;
          }
          else
-@@ -4433,6 +4556,9 @@ int16 cFodder::Mission_Loop()
+@@ -4433,6 +4557,9 @@ int16 cFodder::Mission_Loop()
              mKeyCode = 0;
              mPhase_In_Progress = false;
  
@@ -235,7 +238,7 @@ index c04de48..bf9016f 100644
              // Game over?
              if (!mGame_Data.mRecruits_Available_Count)
              {
-@@ -4483,10 +4609,23 @@ int16 cFodder::Mission_Loop()
+@@ -4483,10 +4610,23 @@ int16 cFodder::Mission_Loop()
          if (mPhase_Aborted)
              continue;
  
@@ -317,10 +320,22 @@ index adb3e8c..28d4af7 100644
              mScore_Kills_Home = LoadedData["mTroops_Home"];
  
 diff --git a/Source/Mouse.cpp b/Source/Mouse.cpp
-index 332a43c..93c6234 100644
+index 332a43c..c09040f 100644
 --- a/Source/Mouse.cpp
 +++ b/Source/Mouse.cpp
-@@ -230,6 +230,16 @@ void cFodder::Mouse_ReadInputs() {
+@@ -223,13 +223,27 @@ void cFodder::Mouse_ReadInputs() {
+     // Sample touch orders at the same rate as the original button toggles.
+     // Native desktop input and all non-mission screens keep their SDL path.
+     if (mPhase_In_Progress && !mPhase_ShowMapOverview && mInput_Enabled) {
+-        const int sample = EM_ASM_INT({ return globalThis.CFPad ? CFPad.poll() : -1; });
++        // While the PC rebuilds its sidebar, Mouse_Inputs_Check can discard a
++        // press. Let a new touch wait for the completed set of buttons.
++        const int sample = EM_ASM_INT({
++            return globalThis.CFPad ? CFPad.poll($0) : -1;
++        }, int(!mMouseDisabled && mGUI_Sidebar_Setup < 0));
+         if (sample >= 0) {
+             mInputMouseX = (sample & 1023) + MOUSE_POSITION_X_ADJUST;
+             mInputMouseY = ((sample >> 10) & 1023) + MOUSE_POSITION_Y_ADJUST;
              mMouseButtonStatus = (sample >> 20) & 3;
          }
      }

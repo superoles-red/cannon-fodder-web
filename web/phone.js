@@ -11,7 +11,7 @@
   const text = key => key && CFText.language === 'ru' ? CFText.translate(key) ?? key : key;
   CFText.language = read('language') === 'en' ? 'en' : 'ru';
   const labels = Array.from(document.querySelectorAll('[data-en]'), node => [node,node.textContent]);
-  let current = '', mission = 0, phase = 0, count = 0, reserve = 0;
+  let current = '', mission = 0, phase = 0;
   let command = 0, pending = false, campaign, selected = -1, name = '', writing, rows;
   let lastHill = 0;
   const sound = el('sound');
@@ -97,8 +97,13 @@
     lastHill = performance.now();
     const draw = (selector,x,y) => copy(document.querySelector(selector),heap,base,palette,stride,x,y);
     draw('#hill',0,24);
-    if (performance.now() > startTime+550) CFRun.palette(heap,palette);
-    draw('#score',105,0);
+    if (performance.now() > startTime+550 && !CFRun.badges.length) {
+      CFRun.palette(heap,palette);
+      if (CFRun.badges.length) CFHub.insignia();
+    }
+    // Keep the complete score and its native HOME / AWAY lettering.
+    // Only the two floppy disk buttons sit outside these 288 pixels.
+    draw('#score',16,0);
     if (!stage.classList.contains('painted') || lastHill < startTime+800) {
       draw('#scenery',48,24);
       stage.classList.add('painted');
@@ -164,41 +169,42 @@
     const title = text(item?.Name) || (window.Module?.gameId === 2 ? 'Cannon Fodder 2' : 'Cannon Fodder');
     const head = mission ? missionLabel(mission) : '';
     if (brief || current === 'camp') {
-      el('mission').textContent = head + (brief ? '  ·  '+phaseLabel(phase)+t(' из ',' of ')+(item?.Phases?.length || 1) : '');
+      const steps = item?.Phases.length || 1;
+      el('mission').textContent = head + (steps>1 ? ' · '+phaseLabel(phase)+'/'+steps : '');
       el('mission-name').textContent = brief && part ? text(part.Name) : title;
-      el('reserves').textContent = t('В отряде ','Squad ')+count+'   ·   '+t('В резерве ','Reserve ')+reserve;
-      el('camp-actions').hidden = brief;
+      el('camp-actions').hidden = brief || !Module.gameId;
       const goals = el('objectives');
       goals.hidden = !brief;
       if (brief) {
-        const heading = document.createElement('h2');
-        heading.textContent = t('Боевой приказ','Briefing');
-        goals.replaceChildren(heading);
+        goals.replaceChildren();
         for (const objective of part?.Objectives || []) {
           const p = document.createElement('p');
           p.textContent = text(objective);
           goals.append(p);
         }
       }
+      el('advance').removeAttribute('aria-label');
       el('advance').textContent = brief ? t('Вперёд!','Go for it!') : t('К заданию','Start mission');
-      if (Module.gameId && !brief) CFHub.camp(mission,phase,item.Phases.length);
+      if (!brief) {
+        el('camp-title').src=el('loading').querySelector('img').src;
+        if (Module.gameId) CFHub.camp(mission,phase);
+      }
     } else {
       el('caption').textContent = current === 'intro' ? (window.Module?.gameId === 2 ? 'Cannon Fodder 2' : 'Cannon Fodder') :
         current === 'service' ? t('Итоги миссии','Mission report') :
-        current === 'victory' ? t('Кампания завершена','Campaign complete') : [head,title].filter(Boolean).join(' · ');
+        current === 'victory' ? t('Кампания завершена','Campaign complete') : title;
       el('skip').textContent = ['service','victory'].includes(current) ? t('Дальше','Continue') : t('Пропустить','Skip');
     }
   }
   function leave() {
     current = '';
-    el('part-title').hidden = true;
     command = 0;
     el('backdrop').hidden = true;
     stage.hidden = files.hidden = el('cinema').hidden = el('loading').hidden = true;
     el('menu-key').hidden = false;
     delete el('player').dataset.scene;
   }
-  function scene(kind, number, step, troops, remaining, canSave) {
+  function scene(kind, number, step, _troops, _remaining, canSave) {
     if (!campaign) {
       const mod = window.Module;
       const name = mod.arguments[mod.arguments.indexOf('--campaign')+1];
@@ -207,7 +213,7 @@
     leave();
     audio();
     current = kind;
-    mission = number; phase = step; count = troops; reserve = remaining;
+    mission = number; phase = step;
     pending = false;
     startTime = performance.now();
     const panel = kind === 'camp' || kind === 'brief';

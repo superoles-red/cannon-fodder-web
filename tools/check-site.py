@@ -28,6 +28,7 @@ class LocalFiles(HTMLParser):
 
 page = LocalFiles()
 page.feed((WEB / 'index.html').read_text())
+assert (WEB / 'panel.woff').read_bytes()[:4] == b'wOFF', 'Missing panel font'
 engine = WEB / 'engine'
 assert (engine / 'OpenFodder.wasm').read_bytes()[:8] == b'\0asm\1\0\0\0'
 for name in ('title.png', 'briefing-frame.png', 'icon-192.png', 'icon-512.png'):
@@ -46,7 +47,7 @@ assert '/Users/' not in loader and '/private/tmp/' not in loader, 'Absolute buil
 worker = (WEB / 'sw.js').read_text()
 for asset in page.resources:
     assert f"'{asset}'" in worker, f'Missing offline entry for {asset}'
-for item in re.findall(r"'([^']+[.](?:png|css|js|html|wasm|data|webmanifest)(?:[?]v=\d+)?)'", worker):
+for item in re.findall(r"'([^']+[.](?:png|css|js|html|wasm|data|webmanifest|woff)(?:[?]v=\d+)?)'", worker):
     assert (WEB / urlsplit(item).path).is_file(), f'Missing offline resource {item}'
 packages = list((WEB / 'campaigns').iterdir())
 assert packages, 'Missing direct-play package'

@@ -2,7 +2,9 @@
   'use strict';
   const el = id => document.getElementById(id);
   const canvas = el('canvas'), screen = el('screen'), player = el('player');
-  const hud = el('hud'), drawer = el('drawer'), roster = el('roster');
+  const hud = el('hud'), drawer = el('drawer');
+  const panels = [el('roster'), el('roster-1'), el('roster-2')];
+  const squad = el('squad'), others = [el('other-a'), el('other-b')];
   const menu = el('menu-key'), shade = el('shade');
   const weapons = [el('grenade'), el('rocket')];
   const areas = [1.5, 1.6, 1.8, 2];
@@ -12,6 +14,7 @@
   let area = areas.find(v => v === Number(read('area'))) || 1.6;
   let left = read('hand') === 'left';
   let state, view, contact, hold, armed = -1, paused = false, overview = false;
+  let revealSquad = false;
   let screenW = 0, screenH = 0, frameKey = '', nextDraw = 0;
   let touch = matchMedia('(pointer:coarse)').matches || navigator.maxTouchPoints > 0;
   const orders = [];
@@ -182,52 +185,90 @@
   }
   const label = (node, value) => { if (node.textContent !== value) node.textContent = value; };
   function frame(heap, pixels, palette, size, mapW, mapH, cameraX, cameraY, x, y,
-                 team, grenades, rockets, a, b, c, na, nb, nc, hasMap, current, enabled) {
+                 team, grenades, rockets, a, b, c, na, nb, nc, hasMap, current, enabled, ready=true) {
     if (!mapW || !mapH) return;
     const offsets = [a,b,c], counts = [na,nb,nc], ammo = [grenades,rockets];
     if (!state) {
       CFPhone.leave();
       menu.textContent = t('Пауза','Pause');
-      hud.hidden = false;
+      hud.hidden = !ready;
       shade.hidden = true;
       nextDraw = 0;
     }
-    if (team !== state?.team || (armed >= 0 && !ammo[armed])) arm(-1);
+    if (team !== state?.team) {
+      arm(-1);
+      revealSquad=true;
+      nextDraw=0;
+    } else if (armed >= 0 && !ammo[armed]) arm(-1);
     state = {size, mapW, mapH, cameraX, cameraY,
       x: x === -1 ? state?.x ?? size/2 : x,
-      y: y === -1 ? state?.y ?? size/2 : y, team, offsets, counts, ammo, current, enabled};
+      y: y === -1 ? state?.y ?? size/2 : y, team, offsets, counts, ammo, current, enabled, ready};
     track();
-    if (performance.now() < nextDraw) return;
+    // A split updates the counts first. Wait for the PC to finish its
+    // multi-frame redraw so old names never appear under a new emblem.
+    if (!ready || performance.now() < nextDraw) return;
+    if (!overview && hud.hidden) hud.hidden=false;
     nextDraw = performance.now() + 65;
     const draw = (node, sx, sy) => panel(node, sx, sy, heap, pixels, palette, size);
     const top = offsets[team] || 0;
     el('map').hidden = !hasMap;
     if (hasMap) draw(el('map').firstElementChild, 0, size - 11);
-    draw(el('squad').firstElementChild, 0, top);
-    label(el('squad').lastElementChild, t('Бойцы · ','Squad · ') + (counts[team] || 0));
+    // All emblems are live slices of the original sidebar. Use the engine's
+    // actual slot index, including when the middle group has disappeared.
+    const active=team>=0 && counts[team] ? team : counts.findIndex(Boolean);
+    const spare=[0,1,2].filter(i=>counts[i]>0 && i!==active);
+    const badge=(button,i)=>{
+      if (i<0 || i===undefined) { button.hidden=true; return; }
+      if (button.hidden) button.hidden=false;
+      draw(button.firstElementChild,0,offsets[i]);
+      label(button.children[1],String(counts[i]));
+      const name=t('Отряд ','Squad ')+(i+1)+t(', бойцов ', ', soldiers ')+counts[i];
+      const hint=button!==squad ? t('Выбрать. ','Select. ') :
+        drawer.hidden ? t('Показать бойцов. ','View squad. ') : t('Закрыть. ','Close. ');
+      if (button.getAttribute('aria-label')!==hint+name) button.setAttribute('aria-label',hint+name);
+      if (button.dataset.team!==String(i)) {
+        button.dataset.team=String(i);
+        button.style.order=String(i);
+      }
+      button.disabled=button!==squad && !enabled;
+    };
+    badge(squad,active);
+    others.forEach((button,k)=>badge(button,spare[k]));
     weapons.forEach((button, i) => {
       draw(button.firstElementChild, i ? 36 : 0, top + 14);
       label(button.lastElementChild, String(ammo[i]));
       button.disabled = !ammo[i] || team < 0 || !enabled;
     });
     if (!drawer.hidden) {
-      const rows = Math.max(...counts.map((n,i) => n ? offsets[i] + 34 + 12*n : 0));
-      if (rows > 0 && rows < size && roster.height !== rows) roster.height = rows;
-      draw(roster, 0, 0);
+      panels.forEach((panel,i)=>{
+        const height=34+12*counts[i];
+        panel.hidden=!counts[i] || offsets[i]+height>size;
+        if (panel.hidden) return;
+        if (panel.height!==height) panel.height=height;
+        draw(panel,0,offsets[i]);
+      });
+      if (revealSquad && active>=0) {
+        // After a split keep the new group's emblem within thumb reach.
+        const panel=panels[active];
+        if (panel.offsetTop<drawer.scrollTop ||
+            panel.offsetTop+panel.offsetHeight>drawer.scrollTop+drawer.clientHeight)
+          drawer.scrollTop=panel.offsetTop;
+        revealSquad=false;
+      }
     }
   }
   function showRoster(open) {
     drawer.hidden = !open;
-    el('squad').setAttribute('aria-expanded', String(open));
+    squad.setAttribute('aria-expanded', String(open));
     if (open) {
       arm(-1); nextDraw = 0;
       drawer.scrollTop = 0;
+      revealSquad=true;
     }
   }
   // A small thumb movement used to cancel the browser's synthetic click.
   // Accept tap or upward pull on the emblem and suppress the follow-up click.
-  const squad = el('squad');
-  let grip, ignoreClickUntil = 0;
+  let grip, suppressSquadClick = false;
   squad.addEventListener('pointerdown',e => {
     if (e.pointerType === 'mouse' || !e.isPrimary) return;
     e.preventDefault();
@@ -240,13 +281,20 @@
     e.preventDefault();
     showRoster(e.clientY < grip.y - 12 || drawer.hidden);
     grip = null;
-    ignoreClickUntil = performance.now()+600;
+    suppressSquadClick = true;
   });
-  squad.onclick = e => {
-    if (!e.detail || performance.now() > ignoreClickUntil) showRoster(drawer.hidden);
-  };
-  el('drawer-close').onclick = () => showRoster(false);
+  squad.onclick = () => showRoster(drawer.hidden);
+  // Closing the list on pointerup can put another emblem under the finger.
+  // Reject that same gesture's compatibility click, even if retargeted by
+  // Chromium. A new touch or mouse press is immediately usable.
+  window.addEventListener('click',e => {
+    if (!suppressSquadClick || !e.detail) return;
+    suppressSquadClick=false;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  },true);
   window.addEventListener('pointerdown',e => {
+    suppressSquadClick=false;
     if (!drawer.hidden && !drawer.contains(e.target) && !squad.contains(e.target) && e.target !== canvas)
       showRoster(false);
   },true);
@@ -258,23 +306,32 @@
   // One sample per native mouse poll. Keep a released sample between taps.
   // The original special action requires right before both, then right up.
   function queue(point, sequence) {
-    for (const buttons of sequence) orders.push({...point, buttons});
+    sequence.forEach((buttons,i)=>orders.push({...point,buttons,first:i===0}));
   }
-  const clickPanel = (x,y) => queue({x,y}, [1,1,0]);
-  roster.onclick = e => {
-    if (!state) return;
-    const box = roster.getBoundingClientRect();
-    const x = Math.floor((e.clientX - box.left) * 48 / box.width);
-    const y = Math.floor((e.clientY - box.top) * roster.height / box.height);
-    clickPanel(x, y);
+  const clickPanel = (group,x,y) => queue({group,x,y}, [1,1,0]);
+  for (const button of others) button.onclick = () => {
+    const i=Number(button.dataset.team);
+    // The camera briefly disables native input while changing leaders.
+    // Keep new selections in the ordered input stream during that fade.
+    if (!state?.counts[i] || state.team===i || paused || overview) return;
+    arm(-1);
+    clickPanel(i,23,6);
     canvas.focus({preventScroll:true});
   };
+  panels.forEach((panel,i)=>panel.onclick = e => {
+    if (!state?.counts[i] || paused || overview) return;
+    const box = panel.getBoundingClientRect();
+    const x = clamp(Math.floor((e.clientX-box.left)*48/box.width),0,47);
+    const y = clamp(Math.floor((e.clientY-box.top)*panel.height/box.height),0,panel.height-1);
+    clickPanel(i,x,y);
+    canvas.focus({preventScroll:true});
+  });
   weapons.forEach((button,i) => button.onclick = () => {
     if (!state || state.team < 0) return;
     showRoster(false);
     if (armed === i) { arm(-1); return; }
     arm(i);
-    clickPanel(i ? 41 : 6, state.offsets[state.team] + 20);
+    clickPanel(state.team,i ? 41 : 6,20);
   });
 
   function fieldPoint(t) {
@@ -285,11 +342,17 @@
       y: state.cameraY + clamp(Math.floor((t.y - top) / scale), 0, mh - 1)
     };
   }
-  function poll() {
+  function poll(ready=true) {
     if (!state || paused || overview || !view) return -1;
-    const event = orders.shift();
-    let point = event;
-    if (!point && contact?.firing) point = {...fieldPoint(contact), buttons:2};
+    // Delay only the start of a new gesture. Always let the current one
+    // release, even when the sidebar is being rebuilt between samples.
+    let point = (ready || orders[0]?.first===false) ? orders.shift() : null;
+    if (point && point.group!==undefined) {
+      const i=point.group;
+      if (state.counts[i] && point.y < 34+12*state.counts[i]) point.y+=state.offsets[i];
+      else point=null;
+    }
+    if (!point && ready && contact?.firing) point = {...fieldPoint(contact), buttons:2};
     if (!point) {
       if (!touch) return -1;
       point = {x: state.x + 48, y: state.y, buttons:0};

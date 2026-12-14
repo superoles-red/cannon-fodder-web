@@ -1,5 +1,14 @@
+@font-face {
+  font-family:'CF Panel';
+  src:url('panel.woff') format('woff');
+  font-display:swap;
+}
 :root {
   color-scheme: dark;
+  --panel:'CF Panel',monospace;
+  --frame:inset 2px 2px #8c9d85,inset -2px -2px #142016,0 0 0 2px #000;
+  --ink:#d6e4ce;
+  --gold:#ffcc39;
   font: 16px/1.45 system-ui, -apple-system, sans-serif;
   background: #000;
   color: #eeeada;
@@ -104,34 +113,40 @@ button.primary, #games button:active { background: #243326; }
 #controls button:disabled { cursor: default; opacity: .74; color: #bbc1bb; }
 #menu-key, #close-map { top: var(--t); right: var(--r); }
 #map { top: var(--t); left: var(--l); flex-direction: column; }
-#map canvas { width: 60px; }
-#zoom { top: var(--t); left: calc(var(--l) + 96px); min-width: 60px; }
-#squad { bottom: var(--b); left: var(--l); flex-direction: column; }
-#squad canvas { width: 90px; }
+#map canvas { width: 72px; }
+#zoom { top: var(--t); left: calc(var(--l) + 106px); min-width: 60px; }
 #controls .weapon { min-width: 68px; min-height: 55px; padding: 7px; gap: 6px; font-size: 20px; }
 .weapon canvas { width: 33px; }
 #grenade { bottom: var(--b); right: calc(var(--r) + 83px); }
 #rocket { bottom: calc(var(--b) + 36px); right: var(--r); }
-#drawer {
-  bottom: calc(var(--b) + 70px); left: var(--l); width: 190px;
-  max-height: calc(100% - var(--t) - var(--b) - 128px);
-  overflow-y: auto; overscroll-behavior: contain; background: black;
+#groups {
+  position:absolute; bottom:var(--b); left:var(--l); display:flex;
+  flex-direction:column-reverse; gap:7px; align-items:flex-start;
 }
-#drawer p, #menu p { font-size: 14px; line-height: 1.3; margin: .65em; text-align: center; color: #dcecdc; }
-#roster { width: 100%; cursor: pointer; touch-action: pan-y; }
+#controls #groups button { position:relative; padding:4px 6px; min-width:105px; gap:5px; height:46px; }
+#groups canvas { width:72px; }
+#controls #groups #squad { height:53px; border:2px solid #ffdf51; color:#ffdf51; background:#0b100c; }
+#squad[aria-expanded=false] #drawer-close, #squad[aria-expanded=true] ~ button,
+#squad[aria-expanded=true] > :not(#drawer-close) { display:none; }
+#drawer-close { pointer-events:auto; }
+#controls #drawer {
+  bottom:calc(var(--b) + 60px); left:var(--l); z-index:1;
+  max-height:calc(100% - var(--t) - var(--b) - 118px);
+  overflow:auto; overscroll-behavior:contain; background:black; touch-action:pan-y;
+  display:flex; flex-direction:column; gap:6px; border:2px solid #030603;
+}
+#drawer canvas { width:176px; cursor:pointer; flex:none; touch-action:pan-y; }
+#menu p { font-size:14px; line-height:1.3; text-align:center; color:var(--ink); }
 .left #grenade { left: calc(var(--l) + 83px); right: auto; }
 .left #rocket { left: var(--l); right: auto; }
-.left #squad, .left #drawer { left: auto; right: var(--r); }
+.left #groups, .left #controls #drawer { left:auto; right:var(--r); }
 #shade { position: absolute; inset: 0; background: #0009; display: grid; place-items: center; }
 #menu { position: relative; width: min(290px,88%); max-height: 95%; overflow: auto; padding: 12px; display: grid; gap: 8px; }
 #menu button { min-height: 44px; padding: .55rem; }
 #menu p { margin: 3px; }
 @media (max-height: 500px) {
   #player { --b: max(8px, env(safe-area-inset-bottom)); }
-  #squad canvas { width: 76px; }
-  #controls button { font-size: 14px; min-height: 44px; }
-  #drawer { max-height: calc(100% - var(--b) - var(--t) - 122px); width: 158px; }
-  #drawer p { margin: .35em; font-size: 13px; }
+  #controls button { font-size:14px; min-height:44px; }
 }
 
 #edges { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; opacity:.47; }
@@ -139,9 +154,6 @@ button.primary, #games button:active { background: #243326; }
 #controls { position:absolute; inset:0; pointer-events:none; }
 #controls button, #controls aside { pointer-events:auto; }
 #controls button { touch-action:none; }
-#controls #squad { min-width:109px; min-height:58px; }
-#drawer { z-index:1; touch-action:pan-y; scroll-padding-top:44px; }
-#controls #drawer-close { position:sticky; top:0; width:100%; min-height:44px; background:#223225; }
 @media (prefers-reduced-motion:no-preference) {
   #drawer:not([hidden]) { animation:open-list .14s ease-out; }
   @keyframes open-list { from { opacity:.3; transform:translateY(14px); } }
@@ -192,13 +204,11 @@ button.primary, #games button:active { background: #243326; }
   display:flex; flex-direction:column; align-items:center; justify-content:safe center; gap:clamp(12px,4svh,44px);
 }
 .scene-art, .scene-copy { flex:none; width:min(100%,540px); display:grid; justify-items:center; text-align:center; }
-.scene-art { gap:13px; }
-#score { width:min(74%,270px); background:#000; }
+
 #hill { width:100%; display:block; cursor:pointer; touch-action:manipulation; }
 .scene-copy { padding:clamp(12px,2.2svh,22px) clamp(12px,3.8vw,24px); gap:clamp(10px,1.9svh,19px); background:#000d; }
 #mission, #caption { font-weight:700; letter-spacing:.06em; text-transform:uppercase; color:#d1dab9; }
 #mission-name { margin:0; font-size:clamp(20px,5.9vw,30px); line-height:1.12; text-wrap:balance; color:#fff1c9; }
-#reserves { font-weight:600; font-size:clamp(14px,4vw,17px); color:#c5d1bc; }
 #camp-actions { width:100%; display:grid; grid-template-columns:1fr 1fr; gap:8px; }
 #camp-actions button { display:flex; align-items:center; justify-content:center; gap:9px; padding:6px; font-size:clamp(14px,4vw,17px); min-height:56px; }
 #camp-actions canvas { width:24px; }
@@ -206,8 +216,8 @@ button.primary, #games button:active { background: #243326; }
 [data-scene=brief] .scene-art { display:none; }
 [data-scene=brief] .scene-copy { gap:clamp(16px,4svh,32px); }
 #objectives { width:100%; padding:clamp(16px,4vh,30px) 12px; font-size:clamp(16px,4.8vw,19px); }
-#objectives h2 { font-size:1.03em; color:#e9e2b6; margin:0 0 16px; }
-#objectives p { margin:10px 0 0; text-wrap:balance; }
+#objectives p { margin:0; font:19px/1.4 var(--panel); text-wrap:balance; }
+#objectives p+p { margin-top:.8em; }
 #cinema { position:absolute; inset:0; display:flex; flex-direction:column; justify-content:space-between; align-items:center;
   padding:calc(var(--t) + 58px) var(--r) calc(var(--b) + 14px) var(--l); pointer-events:none; }
 #caption { max-width:92%; text-align:center; text-wrap:balance; }
@@ -231,13 +241,11 @@ button.primary, #games button:active { background: #243326; }
 #file-delete { color:#efb8a9; }
 @media (orientation:landscape) {
   #scene-content { flex-direction:row; gap:clamp(12px,2vw,28px); padding-top:calc(var(--t) + 49px); }
-  .scene-art { width:min(51%,calc(140svh - 110px),720px); gap:6px; }
-  #score { width:min(62%,230px); }
+
   .scene-copy { width:min(46%,430px); padding:14px; gap:11px; }
   #mission-name { font-size:clamp(18px,3.2vw,28px); }
-  #reserves { font-size:15px; }
   [data-scene=brief] .scene-copy { width:min(94%,780px); display:grid; grid-template-columns:1fr 1fr; gap:12px 22px; }
-  [data-scene=brief] #objectives { grid-area:1/2/5/3; padding:16px 8px; align-self:stretch; display:grid; align-content:center; }
+  [data-scene=brief] #objectives { grid-area:1/2/4/3; padding:16px 8px; align-self:stretch; display:grid; align-content:center; }
   #cinema { justify-content:flex-end; align-items:flex-end; }
   #caption { display:none; }
   #skip { min-width:0; background:#000c; }
@@ -255,9 +263,6 @@ button.primary, #games button:active { background: #243326; }
   #save-list { min-height:68px; }
   #menu { padding:6px; gap:5px; }
 }
-.score-line { display:flex; justify-content:center; align-items:center; width:100%; gap:12px; padding:5px; color:#e3eddc;
-  font-size:16px; font-weight:750; letter-spacing:.05em; text-transform:uppercase; background:#000; }
-.score-line #score { width:min(40%,144px); }
 #files { background:transparent; }
 #file-form { background:#020402ed; }
 #backdrop { position:absolute; width:100%; height:100%; object-fit:cover; opacity:.32; pointer-events:none; }
@@ -265,8 +270,6 @@ button.primary, #games button:active { background: #243326; }
 #caption { padding:8px 14px; background:#000a; }
 #loading+#game-status { top:auto; bottom:max(5%,var(--b)); transform:translateX(-50%); }
 @media (orientation:landscape) and (max-height:430px) {
-  .score-line { padding:2px; font-size:14px; }
-  .score-line #score { width:105px; }
   #scene-content { justify-content:safe center; }
 }
 
@@ -291,12 +294,10 @@ button.primary, #games button:active { background: #243326; }
 }
 
 /* Campaign views use the PC briefing border and the current edition's hill. */
-#part-title { position:absolute; top:var(--t); left:var(--l); line-height:44px; font-weight:750; letter-spacing:.04em; text-transform:uppercase; color:#e3eddc; text-shadow:0 2px 1px black; }
 #career-warning { position:fixed; inset:auto 8% 16% 8%; color:#ffdc89; background:#000e; padding:10px; text-align:center; z-index:5; pointer-events:none; }
 #restoring { position:absolute; inset:0; background:#000; display:grid; place-content:center; gap:14px; text-align:center; z-index:4; }
 #restoring progress { margin:auto; accent-color:#8eac80; }
 #camp-actions button { font-weight:650; min-height:48px; }
-#camp-actions + #advance { background:#344931; color:#fff3c3; }
 #mission { font-size:clamp(.85rem,3.8vw,1rem); }
 #hub {
   color:#e3eddc; background:#050805; margin:auto;
@@ -323,11 +324,6 @@ button.primary, #games button:active { background: #243326; }
 .entry small { font-weight:500; font-size:14px; color:#b5c5a7; }
 #hub .entry[aria-current] { background:#243326; color:#fff1c9; }
 #hub .entry:disabled { opacity:.54; cursor:default; }
-#hub article { display:flex; align-items:center; gap:16px; padding:11px 8px; border-bottom:1px solid #3a4935; }
-#hub article canvas { width:42px; height:42px; }
-#hub article strong { font-size:1.1rem; letter-spacing:.05em; color:#ffefbe; }
-#hub article span,#hub article small { display:block; }
-#hub article small { color:#b5c5a7; }
 #hub.compact { height:fit-content; width:min(94vw,460px); text-align:center; }
 #hub.compact header:has([hidden]) { justify-content:center; }
 #hub p { margin:.4em 0; text-wrap:balance; }
@@ -338,8 +334,8 @@ button.primary, #games button:active { background: #243326; }
 #hub.report #hub-tabs { justify-content:center; }
 @media (orientation:landscape) and (max-height:540px) {
   #hub[open] { padding:9px 12px; gap:7px; }
-  #hub:not(.compact) { width:min(94vw,900px); }
-  #hub:not(.compact) #hub-body { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); align-content:start; }
+  #hub.directory { width:min(94vw,900px); }
+  #hub.directory #hub-body { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); align-content:start; }
   #hub .entry { min-height:64px; padding:6px; gap:2px 7px; font-size:15px; }
   #hub.report { width:min(92vw,650px); }
   #hub.report #hub-foot { flex-direction:row; }
@@ -353,10 +349,115 @@ button.primary, #games button:active { background: #243326; }
 }
 
 #hub.personnel { height:fit-content; }
-#hub.personnel #hub-body { min-height:min(24vh,180px); }
 #mode-label { position:absolute; top:calc(var(--t) + 9px); left:50%; transform:translateX(-50%); color:#ffedba; background:#000c; padding:5px 10px; font-weight:650; font-size:14px; }
 @media (max-width:545px) {
   #mode-label { top:calc(var(--t) + 55px); left:var(--l); transform:none; }
 }
 #hub:focus { outline:none; }
 #hub-body button { overflow-wrap:anywhere; }
+
+/* The hill, including its native scoreboard, keeps the PC display aspect.
+   Leave names and phase objectives to the briefing. */
+#camp-title { width:min(56vw,28svh,240px,calc((100svh - 246px - min(73.5vw,529px) - var(--b) - var(--t)) * 1.24)); mix-blend-mode:screen; }
+#stage { background:black; }
+#scenery { opacity:.3; }
+#player[data-scene=camp] #scenery { mask-image:linear-gradient(transparent,#0008 32%,black 75%,#0005); }
+[data-scene=camp] #scene-content {
+  gap:clamp(16px,4svh,38px);
+  padding:calc(var(--t) + 46px) 0 calc(var(--b) + 12px);
+}
+.scene-art { width:min(100%,720px); background:#000; }
+#score { width:90%; height:auto; }
+#hill { aspect-ratio:320/211; }
+[data-scene=camp] .scene-copy {
+  width:min(86%,400px); padding:0; gap:12px; background:none;
+}
+[data-scene=camp] :is(#mission,#mission-name), [data-scene=brief] #camp-title { display:none; }
+#camp-actions { gap:12px; }
+[data-scene=camp] #advance { order:-1; }
+@media (max-height:620px), (min-aspect-ratio:4/5) and (max-height:800px) {
+  #camp-title { display:none; }
+}
+@media (orientation:landscape) {
+  #camp-title { display:none; }
+  [data-scene=camp] #scene-content {
+    padding:var(--t) var(--r) var(--b) var(--l);
+    gap:clamp(16px,3vw,36px);
+  }
+  .scene-art { width:min(62%,calc((100svh - var(--t) - var(--b)) * 1.34),920px); }
+  [data-scene=camp] .scene-copy { width:min(32%,322px); padding-top:44px; }
+  #camp-actions { grid-template-columns:1fr; }
+  #controls #drawer { flex-direction:row; max-width:calc(100% - var(--l) - var(--r)); align-items:flex-start; }
+  #drawer canvas { width:min(176px,30vw); }
+}
+@media (max-width:365px) {
+  #player #controls #groups button { min-width:92px; padding:3px; }
+  #groups canvas { width:62px; }
+}
+@media (max-height:370px) {
+  [data-scene=camp] #scene-content { gap:12px; }
+  #controls #drawer { max-height:calc(100% - var(--t) - var(--b) - 115px); }
+}
+
+/* Raised slate, charcoal shadows and amber highlights echo the PC sidebar. */
+#player button:not(.entry), #options button, #launcher .actions button,
+#hub .entry strong, #hub .entry b, #hub-title, #mission, #mission-name,
+#hub-foot span, #options h1, #mode-label, #caption, #hub h2 {
+  font-family:var(--panel); font-weight:400; letter-spacing:0;
+  line-height:1.2; text-shadow:1px 2px #000;
+}
+#player button:not(.entry,.soldier), #options button, #launcher .actions button {
+  border:2px solid #050705; background:#304031; box-shadow:var(--frame);
+  color:var(--ink); font-size:20px; padding:8px;
+}
+#player #controls button { background:#101a11ed; font-size:19px; }
+#player #controls .weapon { gap:5px; font-size:21px; }
+#player #controls button[aria-pressed=true],
+#player button:not(.entry,.soldier):active,#options button:active,
+#player button.primary:not(.entry),#player #hub-tabs [aria-pressed=true],
+#options .segments button[aria-pressed=true],#options .primary {
+  background:#455941; color:var(--gold);
+}
+#player #advance { min-height:58px; font-size:26px; }
+#player #camp-actions button { min-height:52px; font-size:20px; }
+#player #hub h1, #mission-name, #options h1 { color:var(--gold); font-size:24px; }
+#mission-name, #hub h1, #hub h2 { overflow-wrap:anywhere; }
+#player #hub h1 { min-width:0; }
+#hub-body .entry strong { font-size:18px; color:var(--ink); }
+#hub-body .entry b { color:var(--gold); font-size:23px; }
+#hub-body .entry[aria-current] { background:#344833; }
+#hub-body .entry:disabled { opacity:.58; min-height:54px; }
+#hub-body .entry:disabled strong { grid-row:1/3; }
+#hub-body .entry:disabled b { color:var(--ink); }
+#mission { font-size:20px; }
+#caption { font-size:18px; }
+#options .segments button { font-size:17px; padding:4px; }
+#player #menu button { font-size:18px; }
+#player #menu-key { min-width:76px; }
+#player #hub-foot button { font-size:18px; }
+#player #hub-tabs button { padding:6px 2px; font-size:17px; }
+#hub.personnel { width:min(93vw,440px); }
+#hub.personnel #hub-body { gap:2px; background:black; }
+.roll-head, #player #hub .soldier {
+  display:grid; grid-template-columns:42px 1fr 60px; align-items:center; gap:6px;
+  width:100%; text-align:left; padding:4px 10px;
+}
+.roll-head { color:#bdcbb7; font:16px/1.15 var(--panel); background:#050805; }
+.roll-head span:first-child { grid-column:1/3; }
+.roll-head span:last-child, #hub .soldier b { text-align:right; }
+#player #hub .soldier {
+  min-height:53px; background:#29392c; color:var(--ink);
+  border:0; box-shadow:inset 2px 2px #586851; font-size:22px;
+}
+#hub .soldier strong,#hub .soldier b { font-weight:400; }
+#hub .soldier canvas { width:34px; height:34px; }
+#player #hub .soldier[aria-expanded=true] { color:var(--gold); background:#40513b; }
+.service-info { display:flex; flex-wrap:wrap; gap:6px 18px; padding:10px 9px; color:#dddcca; font-size:15px; }
+#hub.personnel #hub-foot span { color:var(--ink); font-size:19px; }
+@media (max-width:360px), (max-height:390px) {
+  #player #camp-actions button { min-height:44px; font-size:17px; }
+  #player #advance { min-height:48px; font-size:21px; }
+  #player #hub h1, #mission-name { font-size:20px; }
+  #player #hub-tabs button, #player #hub-foot button, #player #hub-back { font-size:16px; }
+  #options .segments button { font-size:15px; }
+}

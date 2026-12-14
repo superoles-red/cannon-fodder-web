@@ -42,6 +42,45 @@ async function checkRetailRuntime(page) {
   });
 }
 
+// Split the first pair using the actual panel pixels. A close tap must not
+// also select the other group when the buttons move back into position.
+async function checkSquads(page,output) {
+  const active = (index,groups) => page.waitForFunction(([i,n]) => {
+    const s=CFPad.state;
+    return s?.ready && s.enabled && s.team===i && s.counts.filter(Boolean).length===n;
+  },[index,groups],{timeout:7000});
+  await active(0,1);
+  const leader=await page.evaluate(()=>{
+    const s=CFPad.state;
+    return [s.x+s.cameraX,s.y+s.cameraY];
+  });
+  await page.locator('#squad').tap();
+  await page.waitForTimeout(250);
+  const box=await page.locator('#roster').boundingBox();
+  for(const y of [51,6]) {
+    await page.touchscreen.tap(box.x+box.width/2,box.y+box.width*y/48);
+    await page.waitForTimeout(170);
+  }
+  await active(1,2);
+  await page.locator('#roster-1').waitFor();
+  await page.screenshot({path:path.join(output,'two-squads.png')});
+  await page.locator('#drawer-close').tap();
+  await page.waitForTimeout(200);
+  await active(1,2);
+  await page.locator('#groups button[data-team="0"]').tap();
+  await active(0,2);
+  await page.locator('#groups button[data-team="1"]').tap();
+  await active(1,2);
+  await page.waitForTimeout(340);
+  const [x,y]=await page.evaluate(([lx,ly])=>{
+    const s=CFPad.state, r=document.querySelector('#canvas').getBoundingClientRect();
+    return [r.left+(48+lx-s.cameraX)*r.width/(s.size+48),r.top+(ly-s.cameraY)*r.height/s.size];
+  },leader);
+  await page.touchscreen.tap(x,y+3);
+  await active(0,1);
+  assert.deepEqual(await page.evaluate(()=>CFPad.state.counts),[2,0,0]);
+}
+
 async function run() {
   const [url, engine = 'chromium', input = 'desktop', target] = process.argv.slice(2);
   const direct = target === '--direct';
@@ -112,6 +151,10 @@ async function run() {
       await page.locator('#hub-back').tap();
       await page.locator('#personnel').tap();
       assert.equal(await page.locator('#hub-body article').count(),2);
+      const first=page.locator('#hub-body .soldier').first();
+      assert.equal(await first.getAttribute('aria-expanded'),'false');
+      await first.tap();
+      assert(await page.locator('#hub-body .service-info').first().isVisible());
       await page.locator('#hub-back').tap();
       assert(await page.locator('#save-game').isHidden());
     }
@@ -143,6 +186,7 @@ async function run() {
       });
       assert.deepEqual(data,[id,24,72,[]]);
     }
+    if (mobile && dat) await checkSquads(page,output);
     if (mobile && (dat || direct)) {
       await page.locator('#map').tap();
       await page.locator('#plan').waitFor();
@@ -172,8 +216,8 @@ async function run() {
       await page.evaluate(() => {
         window.samples = [];
         const poll = CFPad.poll;
-        CFPad.poll = () => {
-          const p = poll();
+        CFPad.poll = ready => {
+          const p = poll(ready);
           if (p >= 0) samples.push([p >> 20, p & 1023, (p >> 10) & 1023]);
           return p;
         };
@@ -243,7 +287,7 @@ async function run() {
       // navigations. Exercise its cache and controlled reload here and
       // separately test cold starts with the HTTP server shut down.
       assert(await page.evaluate(async () => !!navigator.serviceWorker.controller &&
-        !!await caches.match(new URL('./engine/OpenFodder.wasm?v=6', location.href))));
+        !!await caches.match(new URL('./engine/OpenFodder.wasm?v=7', location.href))));
       if (engine !== 'webkit') await context.setOffline(true);
       await page.reload();
       await page.waitForFunction(() => !!window.Module?.SDL3?.makePointerEventCStruct, undefined, {timeout:15000});
