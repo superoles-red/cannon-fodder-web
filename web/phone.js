@@ -15,17 +15,41 @@
   let command = 0, pending = false, campaign, selected = -1, name = '', writing, rows;
   let lastHill = 0;
   const sound = el('sound');
-  sound.checked = read('sound') !== 'off';
+  sound.value = read('volume') ?? (read('sound') === 'off' ? 0 : 100);
+  const showVolume = () => {
+    sound.style.setProperty('--level',sound.value+'%');
+    sound.setAttribute('aria-valuetext',sound.value+'%');
+  };
+  showVolume();
   el('intro').checked = read('intro') === 'on';
+  // SDL creates a new output node when it reopens the audio device.
+  // Route only this game's mixer through the volume control.
+  let mixer, gain;
   function audio() {
-    const ctx = window.Module?.SDL3?.audioContext;
+    const sdl = window.Module?.SDL3;
+    const ctx = sdl?.audioContext, source = sdl?.audio_playback?.scriptProcessorNode;
     if (!ctx || ctx.state === 'closed') return;
-    if (sound.checked && ctx.state !== 'running') ctx.resume().catch(() => {});
-    if (!sound.checked && ctx.state === 'running') ctx.suspend().catch(() => {});
+    if (source && source !== mixer) {
+      gain?.disconnect();
+      gain = ctx.createGain();
+      gain.gain.value = sound.valueAsNumber / 100;
+      source.disconnect();
+      source.connect(gain);
+      gain.connect(ctx.destination);
+      mixer = source;
+    }
+    if (sound.valueAsNumber && ctx.state !== 'running') ctx.resume().catch(() => {});
   }
-  sound.onchange = () => { write('sound', sound.checked ? 'on' : 'off'); audio(); };
+  sound.oninput = () => {
+    showVolume();
+    write('volume', sound.value);
+    audio();
+    if (gain) gain.gain.setTargetAtTime(sound.valueAsNumber / 100, gain.context.currentTime, 0.012);
+  };
   el('intro').onchange = () => write('intro',el('intro').checked ? 'on' : 'off');
   window.addEventListener('pointerup',audio,true);
+  // Some devices reconnect their audio route after the app was backgrounded.
+  document.addEventListener('visibilitychange',()=>{if (!document.hidden) audio();});
 
   function select(group,value) {
     for (const b of el(group).children) b.setAttribute('aria-pressed',String(b.value === String(value)));
@@ -35,7 +59,8 @@
     for (const [node,ru] of labels) node.textContent = t(ru,node.dataset.en);
     select('language',code);
     el('back').textContent = t('К выбору игр','Choose game');
-    for (const b of el('areas').children) b.textContent = t(b.value.replace('.',','),b.value)+'×';
+    el('menu-close').setAttribute('aria-label',t('Закрыть','Close'));
+    el('menu-layer').setAttribute('aria-label',t('Меню','Menu'));
     render();
     window.dispatchEvent(new Event('cf-language'));
   }
@@ -56,9 +81,30 @@
   // on a long press. Preserve caret editing and native list scrolling.
   for (const type of ['gesturestart','gesturechange','gestureend','contextmenu','selectstart','dragstart'])
     document.addEventListener(type, e => { if (e.target !== input) e.preventDefault(); }, {capture:true,passive:false});
-  document.addEventListener('touchstart', e => {
-    if (e.touches.length > 1 && e.target !== input) e.preventDefault();
-  }, {capture:true,passive:false});
+  const block = e => { if (e.cancelable) e.preventDefault(); };
+  for (const type of ['touchstart','touchmove']) {
+    window.addEventListener(type, e => {
+      if (e.touches.length > 1 || e.target.closest?.('#screen, #map, #close-map, #squad')) block(e);
+    }, {capture:true,passive:false});
+  }
+  // Safari can recognise a second tap before dispatching dblclick. Don't
+  // cancel either field command: those use pointer events, not a click.
+  let lastTap;
+  window.addEventListener('touchend',e=>{
+    if (e.touches.length || !e.changedTouches.length) return;
+    if (e.target.closest?.('button,summary,input,label,a,#drawer,#plan')) {
+      lastTap=null;
+      return;
+    }
+    const {clientX:x,clientY:y}=e.changedTouches[0];
+    if (lastTap && e.timeStamp-lastTap.at<300 && Math.hypot(x-lastTap.x,y-lastTap.y)<22) block(e);
+    lastTap={x,y,at:e.timeStamp};
+  },{capture:true,passive:false});
+  window.addEventListener('dblclick',e=>{if (e.target!==input) block(e);},true);
+  window.addEventListener('wheel',e=>{if(e.ctrlKey) block(e);},{passive:false});
+  window.addEventListener('keydown',e=>{
+    if ((e.ctrlKey || e.metaKey) && ['+','-','=','0'].includes(e.key)) block(e);
+  },true);
   for (const type of ['keydown','keyup','keypress']) {
     window.addEventListener(type,e => {
       if (e.target === input || options.open || el('hub').open || !files.hidden) {
@@ -243,10 +289,15 @@
     }
     return action;
   }
-  el('advance').onclick = el('hill').onclick = () => {
-    if (current==='camp' && CFRun.mode==='story' && CFRun.data?.complete) return CFHub.missions();
-    if (current==='camp' && CFRun.resume) CFHub.restoring(true);
-    send(1);
+  el('advance').onclick = () => {
+    if (pending || el('hub').open || !el('shade').hidden) return;
+    if (current!=='camp' || !Module.gameId) return send(1);
+    if (CFRun.mode==='story' && CFRun.data?.complete) return CFHub.missions();
+    CFHub.confirm(el('advance').textContent, text(campaign[mission-1].Phases[phase-1].Name), () => {
+      el('hub').close();
+      if (CFRun.resume) CFHub.restoring(true);
+      send(1);
+    });
   };
   el('load-game').onclick = () => send(2);
   el('save-game').onclick = () => send(3);

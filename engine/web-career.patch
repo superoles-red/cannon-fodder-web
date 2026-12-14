@@ -23,10 +23,24 @@ index c7b6d96..dd204c1 100644
  	if (mParams->mSkipBriefing)
  		return 1;
 diff --git a/Source/Fodder.cpp b/Source/Fodder.cpp
-index c04de48..8d059af 100644
+index c04de48..f26fcee 100644
 --- a/Source/Fodder.cpp
 +++ b/Source/Fodder.cpp
-@@ -691,7 +691,7 @@ int16 cFodder::Phase_Loop()
+@@ -509,6 +509,13 @@ int16 cFodder::Phase_Cycle()
+ 
+     if (mSurface->isPaletteAdjusting())
+         mSurface->palette_FadeTowardNew();
++#ifdef __EMSCRIPTEN__
++    // Read the phone's map button outside the mouse and replay streams.
++    if (ModuleCareer && mSurfaceMapOverview && !mPhase_Finished && !mPhase_Paused &&
++        mSquad_Leader && mSquad_Leader != INVALID_SPRITE_PTR &&
++        EM_ASM_INT({ return globalThis.CFPad && CFPad.mapCommand === 1 ? 1 : 0; }))
++        mPhase_ShowMapOverview = -1;
++#endif
+     if (mPhase_ShowMapOverview && mSurfaceMapOverview)
+     {
+ 
+@@ -691,7 +698,7 @@ int16 cFodder::Phase_Loop()
      // -1 = Phase Try Again
      //  0 = Phase Won
      //  1 = Phase Running
@@ -35,7 +49,7 @@ index c04de48..8d059af 100644
      {
  
          // Demo playback mode
-@@ -718,6 +718,13 @@ int16 cFodder::Phase_Loop()
+@@ -718,6 +725,13 @@ int16 cFodder::Phase_Loop()
                  SDL_Delay(0);
              }
          }
@@ -49,7 +63,7 @@ index c04de48..8d059af 100644
      }
  
  #ifdef __EMSCRIPTEN__
-@@ -728,6 +735,13 @@ int16 cFodder::Phase_Loop()
+@@ -728,6 +742,13 @@ int16 cFodder::Phase_Loop()
  
  void cFodder::Video_Sleep(cSurface *pSurface, const bool pShrink, const bool pVsync)
  {
@@ -63,16 +77,16 @@ index c04de48..8d059af 100644
      mVideo_Ticked = false;
      mVideo_Done = true;
      if (!pSurface)
-@@ -822,7 +836,7 @@ void cFodder::Interrupt_Redraw()
+@@ -822,7 +843,7 @@ void cFodder::Interrupt_Redraw()
                      mGraphics->MapTiles_Draw();
  #ifdef __EMSCRIPTEN__
                      // Read only the terrain, before actors and the PC status strip.
 -                    if (getMapVisibleWidthPixels() < getCameraWidth() || getMapVisibleHeightPixels() < getCameraHeight()) {
-+                    if (!mobileReplay && (getMapVisibleWidthPixels() < getCameraWidth() || getMapVisibleHeightPixels() < getCameraHeight())) {
++                    if (!mobileReplay) {
                          EM_ASM({ if (globalThis.CFPad) CFPad.terrain(HEAPU8, $0, $1, $2, $3, $4); },
                              mSurface->GetSurfaceBuffer(), mSurface->webPalette(), mSurface->GetWidth(),
                              mMapTile_DrawX, mMapTile_DrawY);
-@@ -846,8 +860,9 @@ void cFodder::Interrupt_Redraw()
+@@ -846,8 +867,9 @@ void cFodder::Interrupt_Redraw()
                     word_3AC2D[0], word_3AC2D[1], word_3AC2D[2],
                     mSquads_TroopCount[0], mSquads_TroopCount[1], mSquads_TroopCount[2],
                     mGUI_Sidebar_MapButton_Prepared && leader && !mPhase_Finished && !mVersionCurrent->isDemo(),
@@ -84,7 +98,7 @@ index c04de48..8d059af 100644
                      if (globalThis.CFPad)
                          CFPad.frame(HEAPU8, $0, $1, ...HEAP32.subarray($2 >> 2, ($2 >> 2) + $3));
                  }, mSidebar_Screen_Buffer, mSurface->webPalette(), info, sizeof(info) / sizeof(int));
-@@ -919,6 +934,12 @@ void cFodder::Phase_Loop_Interrupt()
+@@ -919,6 +941,12 @@ void cFodder::Phase_Loop_Interrupt()
          return;
  #endif
  
@@ -97,7 +111,18 @@ index c04de48..8d059af 100644
      // Input disabled or Mission not paused?
      if (!mInput_Enabled || !mPhase_Paused)
      {
-@@ -3705,6 +3726,87 @@ void cFodder::WonGame()
+@@ -2249,6 +2277,10 @@ void cFodder::Phase_Map_Overview_Show()
+             presentMap(false);
+ #endif
+         Video_Sleep(mSurfaceMapOverview, true);
++#ifdef __EMSCRIPTEN__
++        if (ModuleCareer && EM_ASM_INT({ return globalThis.CFPad && CFPad.mapCommand === -1 ? 1 : 0; }))
++            break;
++#endif
+ 
+     } while (Mouse_Button_Left_Toggled() < 0);
+ 
+@@ -3705,6 +3737,87 @@ void cFodder::WonGame()
      mWindow->SetScreenSize(mVersionCurrent->GetScreenSize());
  }
  
@@ -185,7 +210,7 @@ index c04de48..8d059af 100644
  void cFodder::Game_Setup()
  {
  
-@@ -3726,6 +3828,9 @@ void cFodder::Game_Setup()
+@@ -3726,6 +3839,9 @@ void cFodder::Game_Setup()
          exit(1);
      }
  
@@ -195,7 +220,7 @@ index c04de48..8d059af 100644
      mPhase_TryAgain = true;
      mGraphics->Load_pStuff();
  }
-@@ -4418,6 +4523,9 @@ int16 cFodder::Mission_Loop()
+@@ -4418,6 +4534,9 @@ int16 cFodder::Mission_Loop()
              mVideo_Done = true;
          }
  
@@ -205,7 +230,7 @@ index c04de48..8d059af 100644
          Phase_Prepare();
          mMusic_SlowVolumeDecrease = false;
  
-@@ -4426,6 +4534,22 @@ int16 cFodder::Mission_Loop()
+@@ -4426,6 +4545,22 @@ int16 cFodder::Mission_Loop()
              mKeyCode = 0;
              mPhase_In_Progress = false;
              Squad_Member_PhaseCount();
@@ -228,7 +253,7 @@ index c04de48..8d059af 100644
              mPhase_TryingAgain = true;
          }
          else
-@@ -4433,6 +4557,9 @@ int16 cFodder::Mission_Loop()
+@@ -4433,6 +4568,9 @@ int16 cFodder::Mission_Loop()
              mKeyCode = 0;
              mPhase_In_Progress = false;
  
@@ -238,7 +263,7 @@ index c04de48..8d059af 100644
              // Game over?
              if (!mGame_Data.mRecruits_Available_Count)
              {
-@@ -4483,10 +4610,23 @@ int16 cFodder::Mission_Loop()
+@@ -4483,10 +4621,23 @@ int16 cFodder::Mission_Loop()
          if (mPhase_Aborted)
              continue;
  

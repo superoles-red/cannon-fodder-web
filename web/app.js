@@ -67,6 +67,40 @@
     return {part: 1, files: {'CF_ENG.DAT': bytes}};
   }
 
+  // Share the public launcher and the chosen game's installed ZIP separately.
+  // Never forward a private launch fragment, a save, or a decrypted DAT.
+  const publicURL = new URL('./',location.href).href;
+  const zip = part => {
+    const bytes=games.get(part)?.bytes;
+    return bytes ? new File([bytes], CFPackages[part].name+'.zip', {type:'application/zip'}) : null;
+  };
+  function download(file) {
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(file);
+    link.download = file.name;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(()=>URL.revokeObjectURL(link.href),60000);
+  }
+  const supports = file => !android && !!navigator.share && !!navigator.canShare?.({files:[file]});
+  async function send(file) {
+    try { await navigator.share({files:[file]}); }
+    catch (e) { if (e.name !== 'AbortError') throw e; }
+  }
+  async function link(part) {
+    if (navigator.share) {
+      try {
+        await navigator.share({title:CFPackages[part].name,url:publicURL,
+          text:t('Откройте игру и добавьте ZIP.','Open the game and add the ZIP.')});
+        return '';
+      } catch (e) { if (e.name==='AbortError') return ''; }
+    }
+    await navigator.clipboard.writeText(publicURL);
+    return t('Ссылка скопирована','Link copied');
+  }
+  globalThis.CFShare={zip,download,supports,send,link,url:publicURL};
+
   function refreshLaunch() {
     byId('banner').hidden = games.size > 0;
     retailButton.hidden = !games.has(1);
@@ -78,26 +112,12 @@
     }
     for (const part of [1, 2]) {
       const button = byId('export' + part);
-      const bytes = games.get(part)?.bytes;
-      button.hidden = !bytes;
-      if (!bytes) continue;
-      const name = CFPackages[part].name + '.zip';
-      const file = new File([bytes], name, {type: 'application/zip'});
-      const share = !android && navigator.share && navigator.canShare?.({files: [file]});
-      button.textContent = (share ? t('Поделиться ','Share ') : t('Скачать ','Download ')) + name;
-      button.onclick = async () => {
-        if (share) {
-          try { await navigator.share({files: [file]}); return; }
-          catch (e) { if (e.name === 'AbortError') return; }
-        }
-        const a = document.createElement('a');
-        a.href = URL.createObjectURL(file);
-        a.download = name;
-        document.body.append(a);
-        a.click();
-        a.remove();
-        setTimeout(() => URL.revokeObjectURL(a.href), 60000);
-      };
+      const file=zip(part);
+      button.hidden = !file;
+      if (!file) continue;
+      const share = supports(file);
+      button.textContent = (share ? t('Поделиться ','Share ') : t('Скачать ','Download ')) + file.name;
+      button.onclick = () => share ? send(file).catch(()=>download(file)) : download(file);
     }
     demoButton.hidden = games.size > 0;
     importButton.textContent = games.size === 1 ? t('Добавить вторую игру','Add another game') : t('Добавить игру из ZIP','Add game from ZIP');
@@ -219,7 +239,12 @@
   }
 
   function start(part) {
-    if (locked || started || (part && !games.has(part))) return;
+    if (locked || (part && !games.has(part))) return;
+    if (started) {
+      if (part===Module.gameId) return returnToGame();
+      location.replace(location.pathname+'?part='+part);
+      return;
+    }
     started = true;
     byId('launcher').hidden = true;
     byId('player').hidden = false;
@@ -235,7 +260,7 @@
     if (!byId('intro').checked && !args.includes('--skipintro')) args.push('--skipintro');
     window.Module = {
       canvas, gameId: part, arguments: args,
-      locateFile: name => new URL('engine/' + name + '?v=7', document.baseURI).href,
+      locateFile: name => new URL('engine/' + name + '?v=8', document.baseURI).href,
       preRun: [function (mod) {
         if (!part) return;
         const base = part === 1 ? '/Data/Dos_CD' : '/Data/Dos2_CD';
@@ -256,7 +281,7 @@
       onAbort(reason) { console.error(reason); fail(t('Движок остановился.','The game engine stopped.')); }
     };
     const script = document.createElement('script');
-    script.src = 'engine/OpenFodder.js?v=7';
+    script.src = 'engine/OpenFodder.js?v=8';
     script.onerror = () => fail(t('Не удалось загрузить движок.','Could not load the game engine.'));
     document.body.append(script);
   }
@@ -266,27 +291,26 @@
   sequel.onclick = () => start(2);
   importButton.onclick = () => fileInput.click();
   fileInput.onchange = () => importGames(Array.from(fileInput.files));
-  const back = byId('back');
-  let exitTimer;
-  back.onclick = () => {
-    if (Module.gameId) {
-      CFRun.flush();
-      location.replace(location.pathname + '?manage');
-      return;
-    }
-    if (exitTimer || gameStatus.dataset.failed) {
-      location.replace(location.pathname + '?manage');
-      return;
-    }
-    back.textContent = t('Выйти без сохранения?','Exit without saving?');
-    back.setAttribute('aria-label', t('Подтвердить выход без сохранения','Confirm exit without saving'));
-    exitTimer = setTimeout(() => {
-      back.textContent = t('К выбору игр','Choose game');
-      back.removeAttribute('aria-label');
-      exitTimer = undefined;
-    }, 3500);
+  const player = byId('player'), launcher = byId('launcher');
+  const returnGame=byId('return-game');
+  function returnToGame() {
+    if (locked) return;
+    launcher.hidden=true;
+    byId('shade').hidden=true;
+    CFPad.pause(false);
+    byId('menu-key').focus({preventScroll:true});
+  }
+  returnGame.onclick=returnToGame;
+  byId('back').onclick=()=>{
+    if (gameStatus.dataset.failed) return location.replace(location.pathname+'?manage');
+    if (Module.gameId) CFRun.flush();
+    // Keep this engine and its in-memory game available even when only
+    // one campaign was imported or this tab used a private launch link.
+    player.append(launcher);
+    returnGame.hidden=launcher.hidden=false;
+    launcher.scrollTop=0;
+    returnGame.focus({preventScroll:true});
   };
-  const player = byId('player');
   const fullscreen = byId('fullscreen');
   if (!player.requestFullscreen && !player.webkitRequestFullscreen) fullscreen.hidden = true;
   fullscreen.onclick = async () => {
@@ -310,7 +334,7 @@
   window.addEventListener('cf-language',() => {
     updateFullscreen();
     if (offline !== null) storageStatus(offline);
-    if (!started) refreshLaunch();
+    if (!launcher.hidden) refreshLaunch();
   });
   document.addEventListener('fullscreenchange', updateFullscreen);
   document.addEventListener('webkitfullscreenchange', updateFullscreen);

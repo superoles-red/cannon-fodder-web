@@ -1,5 +1,7 @@
 """Validate the static entry point and the published asset manifest for both campaigns."""
+from base64 import b64encode
 from hashlib import sha256
+import sys
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -44,11 +46,26 @@ for hook in ('CFPad.frame', 'CFPad.poll', 'CFPad.terrain', 'CFPhone.scene', 'CFP
              'CFRun.boot', 'CFRun.checkpoint', 'CFRun.begin', 'CFRun.tick', 'CFRun.won', 'CFRun.result'):
     assert hook in loader, f'Browser bridge missing {hook}'
 assert '/Users/' not in loader and '/private/tmp/' not in loader, 'Absolute build path'
-worker = (WEB / 'sw.js').read_text()
-for asset in page.resources:
-    assert f"'{asset}'" in worker, f'Missing offline entry for {asset}'
-for item in re.findall(r"'([^']+[.](?:png|css|js|html|wasm|data|webmanifest|woff)(?:[?]v=\d+)?)'", worker):
-    assert (WEB / urlsplit(item).path).is_file(), f'Missing offline resource {item}'
+worker_path = WEB / 'sw.js'
+worker = worker_path.read_text()
+version = re.search(r"const version = '([0-9]+)'", worker).group(1)
+assert f'data-build="{version}"' in (WEB / 'index.html').read_text(), 'Release number mismatch'
+files = re.findall(r"^  '([^']+)': '[^']*'", worker, re.M)
+assert len(set(files)) == len(files)
+for asset in page.resources | {'index.html', 'engine/OpenFodder.wasm?v='+version, 'engine/OpenFodder.js?v='+version, 'engine/OpenFodder.data?v='+version}:
+    assert asset in files, f'Missing offline entry for {asset}'
+stamped = worker
+for item in files:
+    path = WEB / urlsplit(item).path
+    assert path.is_file() and WEB in path.resolve().parents and 'campaigns' not in path.parts
+    digest = b64encode(sha256(path.read_bytes()).digest()).decode()
+    stamped = re.sub(r"^  '"+re.escape(item)+r"': '[^']*'", f"  '{item}': '{digest}'",stamped,flags=re.M)
+fingerprint = sha256(stamped.split('const files = {')[1].split('};')[0].encode()).hexdigest()[:12]
+stamped = re.sub(r"version \+ '-[0-9a-f]{12}'",f"version + '-{fingerprint}'",stamped)
+if '--stamp' in sys.argv:
+    worker_path.write_text(stamped)
+else:
+    assert stamped == worker, 'Run python3 tools/check-site.py --stamp after changing web assets'
 packages = list((WEB / 'campaigns').iterdir())
 assert packages, 'Missing direct-play package'
 for packet in packages:

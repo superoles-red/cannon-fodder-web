@@ -1,29 +1,72 @@
-// A complete, versioned shell per site. Retail files and personal play
-// links never enter Cache Storage. A new worker waits for open games to exit.
+// Public shell only. Never cache a personal URL, campaign ZIP or progress.
+const version = '8';
 const prefix = 'openfodder-' + self.registration.scope + '-';
-const cacheName = prefix + 'camp-7';
-const root = new URL('./', self.registration.scope).href;
-const assets = [
-  './', 'index.html', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png',
-  'style.css?v=7', 'panel.woff', 'title.png', 'briefing-frame.png', 'localization.js?v=6',
-  'phone.js?v=7', 'career.js?v=6', 'campaign-ui.js?v=7', 'packages.js', 'input.js?v=7', 'app.js?v=7',
-  'engine/OpenFodder.js?v=7', 'engine/OpenFodder.wasm?v=7', 'engine/OpenFodder.data?v=7'
-].map(path => new URL(path, root).href);
-self.addEventListener('install', event => event.waitUntil((async () => {
-  const cache = await caches.open(cacheName);
-  await cache.addAll(assets.map(url => new Request(url, {cache: 'reload'})));
+const root = self.registration.scope;
+const files = {
+  'index.html': 'zEZSbQmCHLMQdCcMFjhn/wT7+ysr0SBZZZeYKx147Lc=',
+  'manifest.webmanifest': 'MXI7uv57yonElK4R7VyNr8WjFSpiZxPoGlR+3ic5R+Q=',
+  'icon-192.png': 'EDK+k89y0GA3nQ05FLKT47ay6XGPeMcCcB9taGHglQ0=',
+  'icon-512.png': 'd4zXEm33moA1LND81sp0p7WGe9O8F0TtYWiDKGl2/GA=',
+  'style.css?v=8': 'CLmVqYOj10ld9/oBgw0GEUkKQm9nhWIdFC38riP6ewo=',
+  'panel.woff': 'f00fppOrmSVkgRI331Y3I9Mgab8RoaxQEGWsnKcaIJg=',
+  'title.png': 'IUZo+BB+sQcuxhxtO6GUPunweRaxkpEGwUAChqIGXCE=',
+  'briefing-frame.png': 'EZDH2CdH/8MtONrWDOCow+5nNCMxk/6ENZWLsx8FksI=',
+  'localization.js?v=6': 'MWqFrno/R6GnkN0QU3ZcQxt7YDl4kN5rDAgq9IyCCp0=',
+  'phone.js?v=8': 'b0jM6TV79G2YbLGaipzTypdyYBdSXGL2WzYLoShRAxQ=',
+  'career.js?v=6': 'wwThr+ao0l9NO9doZ965RvA9TIr50aFGjnghqCS6pIw=',
+  'campaign-ui.js?v=8': '9eKISK65nVxRTIKpQZXD95bNkcEBC2wRymbrDcZqSQc=',
+  'packages.js': 'Qd8Elj+CA2xDB52OcX7wMXSEXovUpHPIfKHVCuwwFWk=',
+  'input.js?v=8': 'KKP/0N/v17gA9dmCM25Q9pVNlU8uHvJ90dRvm5PABuQ=',
+  'update.js?v=8': '0muvRuOJ8eYR1Py38y3k2knFrI0byYDvLzjMtikIME8=',
+  'app.js?v=8': 'prQIlNPAHKmx9bgErallRY8MrHdRqjpPCifZQYz6BVs=',
+  'engine/OpenFodder.js?v=8': 'Lt3M8nMuEJqPMX+Grtl4SfA+UWXMe6NxBlTNraRM26U=',
+  'engine/OpenFodder.wasm?v=8': '4G00MGbWGxjO24DZ5z7JMS1YsbmWDOMIaEYW3Qc7zYg=',
+  'engine/OpenFodder.data?v=8': 'H0+jzX41iw/1x4KbjSV9Yd6B9hlnaxFTid+r6vf5KrU='
+};
+const cacheName = prefix + 'mobile-' + version + '-5c848fa1cd81';
+const assets = new Map(Object.keys(files).map(name => [new URL(name,root).href, files[name]]));
+function request(url) {
+  return new Request(url, {cache:'reload', integrity:'sha256-'+assets.get(url)});
+}
+self.addEventListener('install',event=>event.waitUntil((async()=>{
+  const cache=await caches.open(cacheName);
+  // addAll commits the entire response set only after every fetch succeeds.
+  await cache.addAll(Array.from(assets.keys(),request));
 })()));
-self.addEventListener('activate', event => event.waitUntil((async () => {
+async function verify() {
+  const cache=await caches.open(cacheName);
+  const repair=[];
+  for (const [url,hash] of assets) {
+    const entry=await cache.match(url);
+    if (entry) {
+      const digest=await crypto.subtle.digest('SHA-256',await entry.arrayBuffer());
+      if (btoa(String.fromCharCode(...new Uint8Array(digest)))===hash) continue;
+    }
+    repair.push(request(url));
+  }
+  if (repair.length) await cache.addAll(repair);
+  return {version,repaired:repair.length};
+}
+self.addEventListener('message',event=>{
+  if (event.data==='apply') event.waitUntil(self.skipWaiting());
+  if (event.data==='verify' && event.ports[0])
+    event.waitUntil(verify().then(status=>event.ports[0].postMessage(status),
+      ()=>event.ports[0].postMessage(null)));
+});
+self.addEventListener('activate',event=>event.waitUntil((async()=>{
   for (const name of await caches.keys()) {
-    if (name.startsWith(prefix) && name !== cacheName) await caches.delete(name);
+    if (name.startsWith(prefix) && name!==cacheName) await caches.delete(name);
   }
   await self.clients.claim();
 })()));
-self.addEventListener('fetch', event => {
-  if (event.request.method !== 'GET') return;
-  const url = new URL(event.request.url);
-  if (event.request.mode === 'navigate') url.search = url.hash = '';
-  if (!assets.includes(url.href)) return;
-  event.respondWith(caches.open(cacheName).then(async cache =>
-    await cache.match(url.href) || fetch(event.request)));
+self.addEventListener('fetch',event=>{
+  if (event.request.method!=='GET') return;
+  const url=new URL(event.request.url);
+  if (event.request.mode==='navigate') {
+    url.search=url.hash='';
+    if (url.href===root) url.pathname+='index.html';
+  }
+  if (!assets.has(url.href)) return;
+  event.respondWith(caches.open(cacheName).then(async cache=>
+    await cache.match(url.href) || fetch(request(url.href))));
 });

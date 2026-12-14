@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru" class="booting">
+<html lang="ru" class="booting" data-build="8">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
@@ -10,19 +10,21 @@
   <link rel="apple-touch-icon" href="icon-192.png">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="preload" href="panel.woff" as="font" type="font/woff" crossorigin>
-  <link rel="stylesheet" href="style.css?v=7">
+  <link rel="stylesheet" href="style.css?v=8">
   <script defer src="packages.js"></script>
   <script defer src="localization.js?v=6"></script>
-  <script defer src="phone.js?v=7"></script>
+  <script defer src="phone.js?v=8"></script>
   <script defer src="career.js?v=6"></script>
-  <script defer src="campaign-ui.js?v=7"></script>
-  <script defer src="input.js?v=7"></script>
-  <script defer src="app.js?v=7"></script>
+  <script defer src="campaign-ui.js?v=8"></script>
+  <script defer src="input.js?v=8"></script>
+  <script defer src="update.js?v=8"></script>
+  <script defer src="app.js?v=8"></script>
 </head>
 <body>
   <main id="launcher" aria-label="Запуск Cannon Fodder">
     <section class="start">
       <h1 id="banner"><img src="title.png" width="320" height="257" alt="Cannon Fodder"></h1>
+      <button id="return-game" hidden data-en="Back">Назад</button>
       <div id="games">
         <button id="retail" hidden><img src="title.png" alt="">Cannon Fodder</button>
         <button id="sequel" hidden><img id="second-logo" alt="">Cannon Fodder 2</button>
@@ -98,7 +100,6 @@
       <div id="hud" hidden>
         <span id="mode-label" hidden></span>
         <button id="map" aria-label="Карта"><canvas width="48" height="11"></canvas></button>
-        <button id="zoom" aria-label="Изменить площадь обзора">1,6×</button>
         <div id="groups">
           <button id="squad" aria-controls="drawer" aria-expanded="false">
             <canvas width="48" height="14"></canvas><span></span>
@@ -120,18 +121,18 @@
     <div id="career-warning" role="alert" hidden></div>
     <div id="restoring" hidden><progress></progress><span data-en="Resuming battle…">Возвращаемся в бой…</span></div>
     <div id="shade" hidden>
-      <section id="menu" role="dialog" aria-label="Меню">
-        <button data-en="Resume" id="resume" class="primary">Продолжить</button>
-        <button id="fullscreen">На весь экран</button>
-        <button id="game-options" data-en="Settings">Настройки</button>
-        <button id="retry" hidden data-en="Retry phase">Повторить этап</button>
-        <button id="restart-mission" hidden data-en="Restart mission">Начать миссию заново</button>
-        <button id="home" hidden data-en="Back to camp">В лагерь</button>
-        <button id="records" hidden data-en="Campaign data">Прогресс кампании</button>
-        <button id="new-campaign" hidden data-en="New campaign">Новая кампания</button>
-        <button id="back">К выбору игр</button>
-        <p id="progress-note"></p>
-      </section>
+      <div id="menu-layer" role="dialog" aria-label="Меню" aria-modal="true">
+        <button id="menu-close" aria-label="Закрыть" hidden></button>
+        <section id="menu">
+          <button data-en="Resume" id="resume" class="primary">Продолжить</button>
+          <button id="fullscreen">На весь экран</button>
+          <button id="game-options" data-en="Settings">Настройки</button>
+          <button id="retry" hidden data-en="Retry phase">Повторить этап</button>
+          <button id="home" hidden data-en="Back to camp">В лагерь</button>
+          <button id="records" hidden data-en="Files">Файлы</button>
+          <button id="back">К выбору игр</button>
+        </section>
+      </div>
     </div>
     <dialog id="hub" class="frame" aria-labelledby="hub-title">
       <header><h1 id="hub-title"></h1><button id="hub-back" data-en="Back">Назад</button></header>
@@ -152,11 +153,7 @@
         <span data-en="Controls">Управление</span>
         <div class="segments" id="hand"><button value="left" data-en="Left">Левой</button><button value="right" data-en="Right">Правой</button></div>
       </div>
-      <div class="setting areas">
-        <span data-en="Field of view">Обзор</span>
-        <div class="segments" id="areas"><button value="1.5">1,5×</button><button value="1.6">1,6×</button><button value="1.8">1,8×</button><button value="2">2×</button></div>
-      </div>
-      <label class="setting"><span data-en="Sound">Звук</span><input id="sound" type="checkbox"></label>
+      <label class="setting volume"><span data-en="Sound">Звук</span><input id="sound" type="range" min="0" max="100" value="100" step="1"></label>
       <label class="setting"><span data-en="Intro on launch">Вступление при запуске</span><input id="intro" type="checkbox"></label>
       <label class="setting" id="testing"><span data-en="Test mode">Режим тестирования</span><input id="test-mode" type="checkbox"></label>
       <details id="manual">

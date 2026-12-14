@@ -145,7 +145,20 @@ async function run() {
       assert.equal(pickerCount, 0, 'The direct launch opened a file picker');
     }
     if (dat && mobile) {
-      await page.locator('#missions').tap();
+      await page.locator('#hill').tap();
+      await page.waitForTimeout(220);
+      assert(await page.locator('#missions').isVisible() && !await page.locator('#hub').isVisible());
+      for (const id of ['menu-key','back','return-game','menu-key','records'])
+        await page.locator('#'+id).tap();
+      assert(await page.locator('#update-game').isVisible());
+      assert.equal(await page.locator('#zoom,#areas').count(),0);
+      assert.equal(await page.locator('#sound').getAttribute('type'),'range');
+      await page.locator('#new-campaign').tap();
+      await page.waitForTimeout(310);
+      await page.locator('#confirm').tap();
+      assert(await page.locator('#confirm').isDisabled(),'Second reset step accepts an accidental double tap');
+      for (const id of ['hub-back','hub-back','menu-close','advance','hub-back','missions'])
+        await page.locator('#'+id).tap();
       assert.equal(await page.locator('#hub-body .entry').count(),24);
       assert.equal(await page.locator('#hub-body .entry:not(:disabled)').count(),1);
       await page.locator('#hub-back').tap();
@@ -164,7 +177,7 @@ async function run() {
       if (await page.locator('#objectives').isVisible()) break;
       await page.evaluate(() => {
         const id = document.querySelector('#player').dataset.scene;
-        if (id === 'camp') document.querySelector('#advance').click();
+        if (id === 'camp') (document.querySelector('#confirm') || document.querySelector('#advance')).click();
         if (id === 'flight' || id === 'intro') document.querySelector('#skip').click();
       });
       await page.waitForTimeout(300);
@@ -188,7 +201,10 @@ async function run() {
     }
     if (mobile && dat) await checkSquads(page,output);
     if (mobile && (dat || direct)) {
-      await page.locator('#map').tap();
+      const mapButton=page.locator('#map:enabled');
+      await mapButton.waitFor();
+      const map=await mapButton.boundingBox();
+      await page.touchscreen.tap(map.x+map.width+4,map.y+map.height/2);
       await page.locator('#plan').waitFor();
       assert(await page.locator('#orders p').count() > 0, 'Missing objectives on map');
       await page.locator('#close-map').tap();
@@ -197,12 +213,22 @@ async function run() {
     await page.locator('#menu-key').click();
     await page.locator('#resume').waitFor({state:'visible',timeout:5000});
     await page.screenshot({path:path.join(output,'pause.png')});
+    assert(await page.locator('#back').isHidden());
+    if (dat) {
+      for (const id of ['retry','home']) {
+        await page.locator('#'+id).click();
+        await page.locator('#confirm').waitFor();
+        await page.locator('#hub-back').click();
+        assert(await page.locator('#shade').isVisible());
+      }
+    }
     await page.locator('#game-options').click();
     await page.locator('#language button[value=en]').click();
     assert.equal(await page.locator('html').getAttribute('lang'),'en');
     await page.locator('#language button[value=ru]').click();
     await page.locator('#settings-done').click();
     await page.locator('#resume').click();
+    await page.locator('#confirm').click();
     await page.locator('#shade').waitFor({state:'hidden',timeout:5000});
     await page.waitForTimeout(350);
     const png = await page.screenshot({path:path.join(output,'mission.png')});
@@ -287,7 +313,7 @@ async function run() {
       // navigations. Exercise its cache and controlled reload here and
       // separately test cold starts with the HTTP server shut down.
       assert(await page.evaluate(async () => !!navigator.serviceWorker.controller &&
-        !!await caches.match(new URL('./engine/OpenFodder.wasm?v=7', location.href))));
+        !!await caches.match(new URL('./engine/OpenFodder.wasm?v=8', location.href))));
       if (engine !== 'webkit') await context.setOffline(true);
       await page.reload();
       await page.waitForFunction(() => !!window.Module?.SDL3?.makePointerEventCStruct, undefined, {timeout:15000});
@@ -296,10 +322,12 @@ async function run() {
         await page.locator('#missions').waitFor();
         assert(await page.evaluate(() => CFRun.resume), 'Missing mid-battle journal');
         await page.locator('#advance').tap();
+        await page.locator('#confirm').tap();
         await page.locator('#squad').waitFor({timeout:10000});
         assert(await page.evaluate(() => !CFRun.resume && !!CFPad.state?.enabled), 'Failed to resume battle');
         await page.locator('#menu-key').tap();
         await page.locator('#home').tap();
+        await page.locator('#confirm').tap();
         await page.locator('#missions').waitFor();
         // Keep a live battle pending while testing a different mission. Both
         // the roster and the battle must stay intact, even after a reload.
@@ -317,7 +345,7 @@ async function run() {
           try { CFRun.parse(JSON.stringify(backup)); } catch { return true; }
           return false;
         }), 'Invalid backup handling');
-        for (const id of ['menu-key','game-options','test-mode','settings-done','resume','missions'])
+        for (const id of ['menu-key','game-options','test-mode','settings-done','menu-close','missions'])
           await page.locator('#'+id).tap();
         assert.equal(await page.locator('#hub-body .entry:not(:disabled)').count(),24);
         await page.locator('#mission-24').tap();

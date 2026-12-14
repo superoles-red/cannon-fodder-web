@@ -54,7 +54,7 @@
     const advance=el('advance');
     advance.textContent=finished ? t('Выбрать миссию','Choose mission') :
       replay ? t('Переиграть','Replay') : run.resume ? t('Продолжить бой','Resume battle') :
-      run.data.started ? t('Продолжить','Continue') : t('В бой','Play');
+      run.data.started ? t('Продолжить бой','Resume battle') : t('В бой','Play');
     advance.setAttribute('aria-label',advance.textContent+' · '+(finished ?
       t('Кампания завершена','Campaign complete') : label(m,p)));
     el('missions').hidden=replay;
@@ -64,29 +64,43 @@
   }
   function menu(inBattle) {
     const story=run.mode==='story', inCamp=el('player').dataset.scene==='camp';
-    el('home').hidden=story && inCamp;
+    el('home').hidden=!inBattle && (story || !inCamp);
     el('retry').hidden=!inBattle;
-    el('restart-mission').hidden=!inBattle || !story || !run.data?.archive[run.current?.mMissionNumber] || run.current.mMission_Phase===1;
-    el('new-campaign').hidden=!story || !inCamp;
     el('records').hidden=!inCamp || !story;
-    el('progress-note').hidden=story;
-    el('progress-note').textContent=story?'':t('Кампания не изменится.','Campaign progress stays unchanged.');
     el('home').textContent = story ? t('В лагерь','Back to camp') : t('К миссиям','Missions');
   }
   const exit = (toList=false) => {
     run.flush();
     run.restart({mode:'story',list:toList});
   };
-  el('home').onclick=()=>exit(run.mode!=='story');
+  el('home').onclick=()=>{
+    const separate=run.mode!=='story';
+    confirm(el('home').textContent,separate
+      ? t('Выйти из повтора без записи в кампанию?','Leave this run without changing the campaign?')
+      : t('Выйти из боя? Его можно будет продолжить.','Leave the battle? You can resume it later.'),
+      ()=>exit(separate));
+  };
   el('retry').onclick=()=>confirm(t('Повторить этап','Retry phase'),
     t('Отряд вернётся к началу этого этапа.','Your squad will return to the start of this phase.'),()=>run.retry());
   const restartMission = goBack=>confirm(t('Начать миссию заново','Restart mission'),
     t('Вернётся состав на начало миссии. Результаты её этапов будут отменены.',
       'Restore the original squad and undo progress in this mission.'),()=>run.retry(true),goBack);
-  el('restart-mission').onclick=()=>restartMission();
-  el('new-campaign').onclick=()=>confirm(t('Новая кампания','New campaign'),
-    t('Текущее прохождение этой части будет заменено. Копию можно скачать в разделе «Прогресс кампании».',
-      'This will replace your current campaign. You can export a copy under Campaign data.'),()=>run.reset());
+  function resetCampaign() {
+    const part=CFPackages[Module.gameId].name;
+    confirm(t('Новая кампания','New campaign'),part+' · '+t(
+      'Начать с первой миссии? Текущий отряд и история прохождения будут потеряны.',
+      'Start at mission one? Your current squad and campaign history will be lost.'),()=>{
+      confirm(t('Сбросить прогресс','Reset progress'),t('Стереть прохождение ','Erase your progress in ')+part+
+        t('? Отменить это действие нельзя.','? This cannot be undone.'),()=>run.reset(),records);
+      // A double tap on the previous step must never erase a campaign.
+      const final=el('confirm');
+      final.disabled=true;
+      final.classList.add('danger');
+      setTimeout(()=>{final.disabled=false;},850);
+    },records);
+    el('confirm').textContent=t('Далее','Next');
+    action(body,'save-first',t('Скачать прогресс','Download progress'),saveProgress);
+  }
   const test=el('test-mode');
   try {test.checked=localStorage.getItem('cf-test-mode')==='on';} catch {}
   test.onchange=()=>{
@@ -218,17 +232,37 @@
     'Replace this campaign only. Other games and original saves stay intact.') +
     (legacy?t(' В старом файле нет составов прошлых миссий. Статистика этапов начнётся с этой записи.',
       ' Older files lack past mission squads. Phase statistics begin with this save.'):'');
-  function records() {
-    view(t('Прогресс кампании','Campaign data'),()=>hub.close(),'compact');
-    body.append(node('p',label(run.data.current.mMissionNumber,run.data.current.mMission_Phase)));
-    action(body,'export-career',t('Скачать копию','Download backup'),()=>{
-      const file=run.backup();
-      const link=node('a');
-      link.href=URL.createObjectURL(file);link.download=file.name;
-      document.body.append(link);link.click();link.remove();
-      setTimeout(()=>URL.revokeObjectURL(link.href),60000);
+  function saveProgress() {
+    CFShare.download(run.backup());
+  }
+  function shareBuild() {
+    view(t('Поделиться','Share'),records,'compact files-view');
+    const part=Module.gameId, file=CFShare.zip(part);
+    const status=node('p','');
+    status.setAttribute('role','status');
+    action(body,'share-link',t('Отправить ссылку','Share link'),async()=>{
+      try { status.textContent=await CFShare.link(part); }
+      catch { status.textContent=CFShare.url; }
     });
-    action(body,'import-career',t('Восстановить из файла','Restore from file'),()=>el('load-backup').click());
+    if (file) {
+      body.append(node('h2',file.name));
+      if (CFShare.supports(file)) action(body,'share-zip',t('Поделиться ZIP','Share ZIP'),async()=>{
+        try { await CFShare.send(file); }
+        catch { status.textContent=t('Скачайте ZIP и отправьте его из загрузок.','Download the ZIP and share it from Downloads.'); }
+      });
+      action(body,'download-zip',t('Скачать ZIP','Download ZIP'),()=>CFShare.download(file));
+    }
+    body.append(node('small',file?t('Для запуска нужны ссылка и ZIP.','The game needs the link and the ZIP.'):
+      t('Ссылка открывает оболочку без файлов игры.','This link opens the launcher without game files.')),status);
+  }
+  function records() {
+    view(t('Файлы','Files'),()=>hub.close(),'compact files-view');
+    action(body,'export-career',t('Скачать прогресс','Download progress'),saveProgress);
+    action(body,'import-career',t('Восстановить прогресс','Restore progress'),()=>el('load-backup').click());
+    action(body,'share-build',t('Поделиться','Share'),shareBuild);
+    const update=action(body,'update-game',t('Обновить игру','Update game'),()=>CFUpdate(update));
+    update.setAttribute('aria-live','polite');
+    action(body,'new-campaign',t('Новая кампания','New campaign'),resetCampaign);
     const list=run.oldSaves();
     if (list.length) body.append(node('h2',t('Прежние сохранения','Previous saves')));
     list.forEach(s=>action(body,null,s.SaveName+' · '+label(s.mMissionNumber,s.mMission_Phase),
@@ -254,5 +288,5 @@
     badge.dataset.mission=number;
     badge.dataset.phase=step;
   }
-  globalThis.CFHub={camp,menu,missions,battle,result,insignia,restoring(value){ el('restoring').hidden=!value; }};
+  globalThis.CFHub={camp,menu,confirm,missions,battle,result,insignia,restoring(value){ el('restoring').hidden=!value; }};
 })();

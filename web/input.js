@@ -7,14 +7,13 @@
   const squad = el('squad'), others = [el('other-a'), el('other-b')];
   const menu = el('menu-key'), shade = el('shade');
   const weapons = [el('grenade'), el('rocket')];
-  const areas = [1.5, 1.6, 1.8, 2];
+  const area = 1.5;
   const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
   const save = (key, value) => { try { localStorage.setItem('cf-' + key, value); } catch {} };
   const read = key => { try { return localStorage.getItem('cf-' + key); } catch {} };
-  let area = areas.find(v => v === Number(read('area'))) || 1.6;
   let left = read('hand') === 'left';
   let state, view, contact, hold, armed = -1, paused = false, overview = false;
-  let revealSquad = false;
+  let revealSquad = false, mapCommand = 0;
   let screenW = 0, screenH = 0, frameKey = '', nextDraw = 0;
   let touch = matchMedia('(pointer:coarse)').matches || navigator.maxTouchPoints > 0;
   const orders = [];
@@ -23,10 +22,8 @@
   function settings() {
     player.classList.toggle('left', left);
     select('hand',left ? 'left' : 'right');
-    select('areas',area);
     menu.textContent = state ? t('Пауза','Pause') : t('Меню','Menu');
-    el('zoom').textContent = t(area.toFixed(1).replace('.',','),area.toFixed(1)) + '×';
-    for (const [id,ru,en] of [['map','Карта','Map'],['zoom','Изменить обзор','Field of view'],
+    for (const [id,ru,en] of [['map','Карта','Map'],
       ['grenade','Граната','Grenade'],['rocket','Ракета','Rocket'],['drawer','Бойцы','Squad']])
       el(id).setAttribute('aria-label',t(ru,en));
   }
@@ -37,27 +34,18 @@
     save('hand',button.value);
     settings();
   };
-  function zoom(value) {
-    area = value;
-    save('area',area);
-    settings();
-    layout();
-  }
-  for (const button of el('areas').children) button.onclick = () => zoom(Number(button.value));
-  el('zoom').onclick = () => zoom(areas[(areas.indexOf(area)+1) % areas.length]);
-
   // Follow the leader in world space. The engine can scroll its SDL surface
   // independently, so compensate that integer offset immediately, and only
   // smooth the world target. Never feed the filtered position into simulation.
-  let focus, lastTime = 0, animation = 0;
+  let focus, anchor, lastTime = 0, animation = 0;
   function follow(now) {
     animation = 0;
     if (!state || paused || overview) return;
-    const x = state.cameraX + state.x, y = state.cameraY + state.y;
+    const {x,y} = anchor;
     const fraction = 1 - Math.exp(-Math.min(65,Math.max(0,now-lastTime))/88);
     lastTime = now;
     const dx = x-focus.x, dy = y-focus.y;
-    if (Math.abs(dx) + Math.abs(dy) < 0.04 || Math.hypot(dx,dy) > 125) {
+    if (Math.abs(dx) + Math.abs(dy) < 0.2 || Math.hypot(dx,dy) > 125) {
       focus.x = x; focus.y = y;
     } else {
       focus.x += dx * fraction;
@@ -68,8 +56,15 @@
   }
   function track() {
     const x = state.cameraX + state.x, y = state.cameraY + state.y;
+    // Ignore small changes of stance and a leader shuffling in place.
+    // A change of squad takes effect immediately, even at close range.
     if (!focus) focus = {x,y};
-    if (!animation && !paused && !overview && (x !== focus.x || y !== focus.y)) {
+    if (!anchor || anchor.team !== state.team) anchor = {x,y,team:state.team};
+    else {
+      anchor.x = clamp(anchor.x,x-3,x+3);
+      anchor.y = clamp(anchor.y,y-3,y+3);
+    }
+    if (!animation && !paused && !overview && (anchor.x !== focus.x || anchor.y !== focus.y)) {
       lastTime = performance.now();
       animation = requestAnimationFrame(follow);
     }
@@ -120,11 +115,22 @@
     const {mapW,mapH,cameraX,cameraY,size} = state;
     const w = screenW, h = screenH;
     const mw = clamp(mapW - cameraX,1,size), mh = clamp(mapH - cameraY,1,size);
-    const normal = Math.max(Math.sqrt(w*h / (272*200*area)),w/size,h/size);
-    const scale = Math.min(normal*1.23, Math.max(normal,w/mw,h/mh));
-    const offset = (length,full,target) => length >= full
-      ? (length-full)/2 : clamp(length/2-target*scale,length-full,0);
-    const l = offset(w,mw*scale,focus.x-cameraX), top = offset(h,mh*scale,focus.y-cameraY);
+    const scale = Math.max(Math.sqrt(w*h / (272*200*area)),w/size,h/size);
+    // Clamp in world space first. Reserve space under the controls only at
+    // real map edges, never along a moving edge of the engine's render buffer.
+    const offset = (length,full,world,camera,before,after) => {
+      const far = length - after - full*scale;
+      const start = far > before ? (far+before)/2 : clamp(length/2-world*scale,far,before);
+      const origin = Math.round(start*devicePixelRatio)/devicePixelRatio;
+      // Let the native camera settle by a few pixels without snapping all
+      // the way back to the controls on every reversal of its scroll.
+      const buffer = (margin,distance) => Math.max(0,margin+(3-Math.abs(3-distance))*scale);
+      const lower = camera+size<full ? length-size*scale-buffer(after,full-camera-size) : -Infinity;
+      const upper = camera>0 ? buffer(before,camera) : Infinity;
+      return clamp(origin+camera*scale,lower,upper);
+    };
+    const l = offset(w,mapW,focus.x,cameraX,pad.left,pad.right);
+    const top = offset(h,mapH,focus.y,cameraY,pad.top,pad.bottom);
     const key = [scale,mw,mh,size,w,h].join();
     const style = canvas.style;
     if (key !== frameKey) {
@@ -134,7 +140,7 @@
       style.clipPath = 'inset(0 '+((size-mw)*scale)+'px '+((size-mh)*scale)+'px '+(48*scale)+'px)';
       screen.classList.add('field');
     } else if (view && view.l === l && view.t === top) return;
-    view = {l,t:top,scale,mw,mh,margin:mw*scale<w-0.5 || mh*scale<h-0.5};
+    view = {l,t:top,scale,mw,mh,margin:l>0.5 || top>0.5 || l+mw*scale<w-0.5 || top+mh*scale<h-0.5};
     style.setProperty('--cx',(l-48*scale)+'px');
     style.setProperty('--cy',top+'px');
     drawEdges();
@@ -148,11 +154,23 @@
     frameKey = '';
     view = null;
   }
+  const pad = {top:0,bottom:0,left:0,right:0};
+  function measureControls() {
+    const compact = screenW>=520 && screenW>screenH;
+    pad.left = Math.max(18,parseFloat(getComputedStyle(el('map')).left)+6);
+    pad.right = Math.max(18,parseFloat(getComputedStyle(menu).right)+6);
+    pad.top = menu.offsetTop + Math.max(46,menu.offsetHeight) + 12;
+    if (hud.hidden) pad.bottom = compact ? 76 : 116;
+    else if (drawer.hidden) pad.bottom = Math.max(0,screenH - Math.min(el('groups').offsetTop,el('rocket').offsetTop)) + 10;
+    layout();
+  }
+  const controlSize = new ResizeObserver(measureControls);
+  for (const control of [menu,el('groups'),el('rocket')]) controlSize.observe(control);
   new ResizeObserver(([entry]) => {
     screenW = entry.contentRect.width;
     screenH = entry.contentRect.height;
     cancel();
-    layout();
+    measureControls();
   }).observe(screen);
 
   // Draw only when an indexed source pixel or its palette entry changed.
@@ -211,7 +229,9 @@
     nextDraw = performance.now() + 65;
     const draw = (node, sx, sy) => panel(node, sx, sy, heap, pixels, palette, size);
     const top = offsets[team] || 0;
-    el('map').hidden = !hasMap;
+    // A sidebar redraw must not leave a one-frame hole over the playfield.
+    el('map').hidden = !Module.gameId;
+    el('map').disabled = !hasMap;
     if (hasMap) draw(el('map').firstElementChild, 0, size - 11);
     // All emblems are live slices of the original sidebar. Use the engine's
     // actual slot index, including when the middle group has disappeared.
@@ -268,7 +288,7 @@
   }
   // A small thumb movement used to cancel the browser's synthetic click.
   // Accept tap or upward pull on the emblem and suppress the follow-up click.
-  let grip, suppressSquadClick = false;
+  let grip, suppressClick = false;
   squad.addEventListener('pointerdown',e => {
     if (e.pointerType === 'mouse' || !e.isPrimary) return;
     e.preventDefault();
@@ -281,20 +301,20 @@
     e.preventDefault();
     showRoster(e.clientY < grip.y - 12 || drawer.hidden);
     grip = null;
-    suppressSquadClick = true;
+    suppressClick = true;
   });
   squad.onclick = () => showRoster(drawer.hidden);
   // Closing the list on pointerup can put another emblem under the finger.
   // Reject that same gesture's compatibility click, even if retargeted by
   // Chromium. A new touch or mouse press is immediately usable.
   window.addEventListener('click',e => {
-    if (!suppressSquadClick || !e.detail) return;
-    suppressSquadClick=false;
+    if (!suppressClick || !e.detail) return;
+    suppressClick=false;
     e.preventDefault();
     e.stopImmediatePropagation();
   },true);
   window.addEventListener('pointerdown',e => {
-    suppressSquadClick=false;
+    suppressClick=false;
     if (!drawer.hidden && !drawer.contains(e.target) && !squad.contains(e.target) && e.target !== canvas)
       showRoster(false);
   },true);
@@ -391,7 +411,7 @@
     if (e.type === 'pointerdown') {
       canvas.focus({preventScroll:true});
       if (!drawer.hidden) { showRoster(false); return; }
-      if (!shade.hidden || (field && !state.enabled)) return;
+      if (!shade.hidden || mapCommand || overview || (field && !state.enabled)) return;
       if (e.isTrusted) canvas.setPointerCapture(e.pointerId);
       contact = {id:e.pointerId, x:e.clientX, y:e.clientY, x0:e.clientX, y0:e.clientY,
                  started:performance.now(), field:!!field, moved:false};
@@ -418,7 +438,7 @@
   for (const type of ['pointerdown','pointermove','pointerup','pointercancel','lostpointercapture'])
     window.addEventListener(type, pointer, {capture:true,passive:false});
 
-  // Send an SDL click to skip a cinematic or return from the map.
+  // Only cinematics use an SDL click. The overview has its own command.
   let releaseTimer, release;
   function menuClick(x,y) {
     release?.();
@@ -441,6 +461,14 @@
   function pause(value) {
     cancel();
     showRoster(false);
+    el('stage').inert=el('controls').inert=screen.inert=value;
+    if (value) {
+      mapCommand=0;
+      el('resume').hidden=!state;
+      el('menu-close').hidden=!!state;
+      el('back').hidden=!!state;
+      el('fullscreen').hidden=!!state || !(player.requestFullscreen || player.webkitRequestFullscreen);
+    }
     if (value && window.Module?.gameId) {
       CFRun.flush();
       CFHub.menu(!!state);
@@ -448,10 +476,12 @@
     paused = value;
     shade.hidden = !value;
     if (!value) canvas.focus({preventScroll:true});
+    else el(state?'resume':'menu-close').focus({preventScroll:true});
   }
   function mapMode(value) {
     cancel();
     showRoster(false);
+    mapCommand=0;
     overview = value;
     screen.classList.toggle('overview',value);
     menu.hidden = hud.hidden = value;
@@ -468,8 +498,10 @@
     arm(-1);
     showRoster(false);
     state = null;
-    focus = null; terrainKey = edgeKey = "";
+    mapCommand=0;
+    anchor = focus = null; terrainKey = edgeKey = "";
     overview = paused = false;
+    el('stage').inert=el('controls').inert=screen.inert=false;
     screen.classList.remove('overview');
     el('overview').hidden = el('backdrop').hidden = true;
     normalScreen();
@@ -478,9 +510,47 @@
     menu.textContent = t('Меню','Menu');
   }
   menu.onclick = () => state ? key('p') : pause(true);
-  el('resume').onclick = () => state ? key('p') : pause(false);
-  el('map').onclick = () => { cancel(); key('m'); };
-  el('plan').onclick = el('close-map').onclick = () => menuClick(screenW/2,screenH/2);
+  el('menu-close').onclick = () => pause(false);
+  el('resume').onclick = () => {
+    if (!paused || !state) return;
+    CFHub.confirm(t('Продолжить','Resume'),t('Вернуться в бой?','Return to battle?'),()=>{
+      el('hub').close();
+      key('p');
+    });
+  };
+  function mapButton(button,action) {
+    let press;
+    button.onpointerdown = e => {
+      if (!e.isPrimary || e.button!==0 || button.disabled) return;
+      e.stopPropagation();
+      e.preventDefault();
+      cancel();
+      if (e.isTrusted) button.setPointerCapture(e.pointerId);
+      press={id:e.pointerId,x:e.clientX,y:e.clientY};
+    };
+    button.onpointercancel=()=>{press=null;};
+    button.onpointerup=e=>{
+      if (press?.id!==e.pointerId) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const moved=Math.hypot(e.clientX-press.x,e.clientY-press.y);
+      press=null;
+      suppressClick=true;
+      if (moved<28) action();
+    };
+    button.onclick=action;
+  }
+  function overviewRequest(open) {
+    if (mapCommand || paused || !state || overview===open || (open && el('map').disabled)) return;
+    cancel();
+    showRoster(false);
+    arm(-1);
+    mapCommand=open?1:-1;
+    canvas.focus({preventScroll:true});
+  }
+  mapButton(el('map'),()=>overviewRequest(true));
+  mapButton(el('close-map'),()=>overviewRequest(false));
+  el('plan').onclick=()=>overviewRequest(false);
   window.addEventListener('blur', () => { cancel(); release?.(); });
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) return;
@@ -492,5 +562,5 @@
     return Math.round((axis ? screenH/2 - view.t : screenW/2 - view.l) / view.scale);
   }
   globalThis.CFPad = {frame, terrain, advance: () => menuClick(screenW/2,screenH/2), poll, pause, overview:mapMode, end, center,
-    get state() { return state; }, get touch() { return touch; }};
+    get mapCommand() { return mapCommand; }, get state() { return state; }, get touch() { return touch; }};
 })();
