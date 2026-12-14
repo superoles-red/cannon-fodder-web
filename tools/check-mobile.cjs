@@ -36,10 +36,14 @@ async function run() {
     await camp(1);
     assert.equal(await el('preferences').count(),0);
     await tap('menu-key','back');
+    assert.match(await el('hub-body').innerText(),/Cannon Fodder 2/);
+    await tap('decline');
+    assert.equal(await page.evaluate(()=>localStorage.getItem('cf-last-part')),'1');
+    await tap('back','confirm');
     await camp(2);
     await page.goto(root);
     await camp(2);
-    await tap('menu-key','back');
+    await tap('menu-key','back','confirm');
     await camp(1);
     await page.goto(root+'?manage');
     await el('sequel').waitFor();
@@ -83,6 +87,9 @@ async function run() {
     await el('squad').waitFor();
     await page.waitForFunction(()=>JSON.parse(localStorage.getItem('cf-career-v1-1-battle'))?.ticks>=48);
     await page.waitForTimeout(600);
+    await tap('menu-key','resume');
+    await el('shade').waitFor({state:'hidden'});
+    assert(await el('hub').isHidden());
     await tap('menu-key','home','confirm');
     await camp(1);
     // Spoil only the final hash, then open the interrupted battle normally.
@@ -104,7 +111,23 @@ async function run() {
     await el('try-again').waitFor();
     assert.equal(await page.locator('#hub-body p').count(),0);
     assert.deepEqual(await page.locator('#hub-foot button').allTextContents(),['Повторить этап','К миссиям']);
-    await tap('report-home');
+    for (const id of ['try-again','report-home']) {
+      await tap(id);
+      assert.deepEqual(await page.locator('#hub-foot button').allTextContents(),['Нет','Да']);
+      await tap('decline');
+      assert.equal(await el('hub-title').innerText(),'Этап не пройден');
+    }
+    await tap('try-again','confirm');
+    await page.waitForFunction(()=>['flight','brief'].includes(document.querySelector('#player').dataset.scene));
+    await page.evaluate(()=>document.querySelector('#skip').click());
+    await el('objectives').waitFor();
+    await tap('advance');
+    await page.waitForFunction(()=>CFPad.state?.enabled);
+    assert.deepEqual(await page.evaluate(()=>CFRun.current.mMission_Troops),saved.profile.current.mMission_Troops);
+    await el('canvas').focus();
+    await page.keyboard.press('Escape');
+    await el('try-again').waitFor();
+    await tap('report-home','confirm');
     await el('mission-1').waitFor();
     assert.deepEqual(errors,[]);
     console.log('PASS',engine,'last game, file export, import, sharing, skip, verified fallback and phase failure');

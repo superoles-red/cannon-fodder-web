@@ -45,6 +45,14 @@
     body.append(node('p',message));
     action(footer,'confirm',name,()=>{try {yes();} catch(e){error(e.message);}},'primary');
   }
+  function ask(name,message,yes,no=()=>hub.close()) {
+    view(name,no,'compact choice');
+    el('hub-back').hidden=true;
+    body.append(node('p',message));
+    const decline=action(footer,'decline',t('Нет','No'),no);
+    action(footer,'confirm',t('Да','Yes'),()=>{try {yes();} catch(e){error(e.message);}},'primary');
+    decline.focus({preventScroll:true});
+  }
   function error(text) {
     let p=el('hub-error');
     if (!p) {p=node('p',undefined,'warning');p.id='hub-error';body.prepend(p);}
@@ -84,13 +92,13 @@
   };
   el('home').onclick=()=>{
     const separate=run.mode!=='story';
-    confirm(el('home').textContent,separate
-      ? t('Выйти из повтора без записи в кампанию?','Leave this run without changing the campaign?')
+    ask(el('home').textContent,separate
+      ? t('Закончить бой и вернуться к миссиям?','End this battle and return to missions?')
       : t('Выйти из боя? Его можно будет продолжить.','Leave the battle? You can resume it later.'),
       ()=>exit(separate));
   };
-  el('retry').onclick=()=>confirm(t('Повторить этап','Retry phase'),
-    t('Отряд вернётся к началу этого этапа.','Your squad will return to the start of this phase.'),()=>run.retry());
+  el('retry').onclick=()=>ask(t('Повторить этап','Retry phase'),
+    t('Начать этап заново? Текущий бой будет потерян.','Restart this phase? The current battle will be lost.'),()=>run.retry());
   const restartMission = goBack=>confirm(t('Начать миссию заново','Restart mission'),
     t('Вернётся состав на начало миссии. Результаты её этапов будут отменены.',
       'Restore the original squad and undo progress in this mission.'),()=>run.retry(true),goBack);
@@ -219,24 +227,37 @@
     view(name,null,'compact report');
     tabs.append(node('small',label(n,p)));
     body.append(node('h2',title(run.missions[n-1].Phases[p-1].Name)));
-    if(status<=0) {
-      if (status===-1 && story) saveButton('save-first',reopen);
-      action(footer,'try-again',t('Повторить этап','Retry phase'),()=>run.retry(),'primary');
-    } else {
+    if (status===-1 && story) saveButton('save-first',reopen);
+    if (status>0) {
       const troops=run.alive(report.end), fallen=(report.end.mHeroes||[]).slice(report.entry?.mHeroes?.length||0);
       if(fallen.length) body.append(node('p',t('Погибли · ','Fallen · ')+fallen.map(v=>run.names[v.mRecruitID]).join(', ')));
       if(report.finalPhase && report.entry) {
         const promoted=troops.filter(v=>v.mRank>(run.alive(report.entry).find(s=>s.mRecruitID===v.mRecruitID)?.mRank??v.mRank));
         if(promoted.length) body.append(node('p',t('Повышены · ','Promoted · ')+promoted.map(v=>run.names[v.mRecruitID]).join(', ')));
       }
-      if (status!==3 && !practice && (status===1||story))
-        action(footer,'next-stage',status===1?t('Следующий этап','Next phase'):t('Следующая миссия','Next mission'),()=>{
-          hub.close();run.advance();
-        },'primary');
-      if (practice) action(footer,'try-again',t('Повторить этап','Retry phase'),()=>run.retry());
+      const toCamp=status===3 || practice || run.route?.single || (!story && status===2);
+      const question=toCamp ? t('Вернуться в лагерь?','Return to camp?') :
+        status===1 ? t('Перейти к следующему этапу?','Continue to the next phase?') :
+        t('Перейти к следующей миссии?','Continue to the next mission?');
+      action(footer,'next-stage',t('Продолжить','Continue'),()=>ask(name,question,()=>{
+        if (toCamp) return exit();
+        hub.close();
+        run.advance();
+      },reopen),'primary');
     }
-    const toList = status===0 || !story;
-    action(footer,'report-home',toList?t('К миссиям','Missions'):t('В лагерь','Back to camp'),()=>exit(toList));
+    const retry=t('Повторить этап','Retry phase');
+    const repeatWin=story && status>0;
+    const prompt=repeatWin ? t('Сыграть ещё раз с прежним отрядом? Победа останется в силе.',
+      'Play again with the original squad? Your victory will stand.') :
+      status===-1 ? t('Начать этап заново? Запись боя будет удалена.','Restart this phase? The battle recording will be deleted.') :
+      t('Начать этап с прежним отрядом?','Restart with the original squad?');
+    action(footer,'try-again',retry,()=>ask(retry,prompt,()=>{
+      if (repeatWin) return run.replayPhase(report.entry);
+      run.retry();
+    },reopen),status<=0?'primary':'');
+    const list=t('К миссиям','Missions');
+    action(footer,'report-home',list,()=>ask(name,t('Вернуться к списку миссий?','Return to the mission list?'),
+      ()=>exit(true),reopen));
   }
   const replacement=legacy=>t('Текущее прохождение этой части будет заменено. Другие части и исходные записи сохранятся.',
     'Replace this campaign only. Other games and original saves stay intact.') +
@@ -377,5 +398,5 @@
     badge.dataset.mission=number;
     badge.dataset.phase=step;
   }
-  globalThis.CFHub={camp,menu,squadHelp,confirm,missions,battle,result,insignia,restoring(value){ el('restoring').hidden=!value; }};
+  globalThis.CFHub={camp,menu,squadHelp,confirm,ask,missions,battle,result,insignia,restoring(value){ el('restoring').hidden=!value; }};
 })();

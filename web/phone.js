@@ -249,8 +249,9 @@
     stage.hidden = files.hidden = el('cinema').hidden = el('loading').hidden = true;
     el('menu-key').hidden = false;
     delete el('player').dataset.scene;
+    delete el('player').dataset.roll;
   }
-  function scene(kind, number, step, _troops, _remaining, canSave) {
+  function scene(kind, number, step, detail, _remaining, canSave) {
     if (!campaign) {
       const mod = window.Module;
       const name = mod.arguments[mod.arguments.indexOf('--campaign')+1];
@@ -264,6 +265,9 @@
     startTime = performance.now();
     const panel = kind === 'camp' || kind === 'brief';
     el('player').dataset.scene = kind;
+    if (kind==='service') el('player').dataset.roll=detail;
+    el('menu-key').hidden = kind==='service' || kind==='victory';
+    el('skip').disabled=false;
     stage.hidden = !panel;
     el('scene-content').hidden = false;
     el('cinema').hidden = panel;
@@ -304,7 +308,10 @@
   el('skip').onclick = () => {
     // A short synthetic click can fall entirely inside a native fade.
     if (current==='flight' || current==='intro') skipRequested=true;
-    else CFPad.advance();
+    else if (current==='service' || current==='victory') {
+      el('skip').disabled=true;
+      send(1);
+    }
   };
 
   // File names are display strings only. The engine chooses the real path

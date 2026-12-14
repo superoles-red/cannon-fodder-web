@@ -226,8 +226,8 @@ async function run() {
     if (dat) {
       for (const id of ['retry','home']) {
         await page.locator('#'+id).click();
-        await page.locator('#confirm').waitFor();
-        await page.locator('#hub-back').click();
+        assert.deepEqual(await page.locator('#hub-foot button').allTextContents(),['Нет','Да']);
+        await page.locator('#decline').click();
         assert(await page.locator('#shade').isVisible());
       }
     }
@@ -237,8 +237,8 @@ async function run() {
     await page.locator('#language button[value=ru]').click();
     await page.locator('#settings-done').click();
     await page.locator('#resume').click();
-    await page.locator('#confirm').click();
     await page.locator('#shade').waitFor({state:'hidden',timeout:5000});
+    assert(await page.locator('#hub').isHidden());
     await page.waitForTimeout(350);
     const png = await page.screenshot({path:path.join(output,'mission.png')});
     if (mobile) {

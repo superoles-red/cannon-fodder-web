@@ -132,7 +132,8 @@
     current = data.current;
     if (mode === 'replay') {
       current = data.archive[route.number];
-      if (current && validSave(route.checkpoint) && mission(route.checkpoint)===route.number)
+      // A phase can come from an imported campaign with no mission archive.
+      if ((current || route.single) && validSave(route.checkpoint) && mission(route.checkpoint)===route.number)
         current = route.checkpoint;
       if (!current) { mode = 'story'; current = data.current; }
     }
@@ -309,6 +310,12 @@
       return true;
     } catch { warn(); }
   }
+  function replayPhase(entry) {
+    // The victory is already durable. Replay the pre-battle snapshot in
+    // isolation, without undoing the next checkpoint or crediting kills twice.
+    if (!validSave(entry)) throw Error(t('Нет исходного состава','No initial squad on record'));
+    return restart({mode:'replay',number:mission(entry),checkpoint:entry,single:true,auto:true});
+  }
   function retry(whole=false) {
     if (mode === 'replay') return restart({...route,checkpoint:current,auto:true});
     if (mode === 'practice') return restart(route);
@@ -411,7 +418,7 @@
   addEventListener('pagehide',flush);
   document.addEventListener('visibilitychange',()=>{if(document.hidden)flush();});
   globalThis.CFRun = {names,badges,prepare,boot,checkpoint,checkpointDue,begin,input,tick,flush,won,result,
-    retry,restart,reset,legacy,oldSaves,backup,replace,parse,alive,palette,testMode,
+    retry,replayPhase,restart,reset,legacy,oldSaves,backup,replace,parse,alive,palette,testMode,
     insignia(heap,address) { insigniaPixels=heap.slice(address,address+48*16*16); },
     invalid(){ invalidated=true; warn(); },
     advance(){ ready=true; },

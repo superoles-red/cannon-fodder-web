@@ -245,6 +245,7 @@ html,body,#player,#screen,#stage { overflow:clip; }
   padding:calc(var(--t) + 58px) var(--r) calc(var(--b) + 14px) var(--l); pointer-events:none; }
 #caption { max-width:92%; text-align:center; text-wrap:balance; }
 #skip { min-width:156px; pointer-events:auto; }
+[data-scene=service] #cinema, [data-scene=victory] #cinema { pointer-events:auto; touch-action:none; }
 #screen:not(.field):not(.overview) #canvas {
   width:min(100cqw,160cqh) !important; height:min(62.5cqw,100cqh) !important;
 }
@@ -357,6 +358,8 @@ html,body,#player,#screen,#stage { overflow:clip; }
 #hub .warning { color:#ffdc89; }
 #hub-foot { flex-direction:column; text-align:center; }
 #hub-foot button { width:100%; }
+#hub.choice #hub-foot { flex-direction:row; }
+#hub.choice #hub-foot button { flex:1; }
 #hub.report #hub-tabs { justify-content:center; }
 @media (orientation:landscape) and (max-height:540px) {
   #hub[open] { padding:9px 12px; gap:7px; }

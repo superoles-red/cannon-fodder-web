@@ -261,8 +261,11 @@
     if (locked || (part && !games.has(part))) return;
     if (started) {
       if (part===Module.gameId) return returnToGame();
-      location.replace(location.pathname+'?part='+part);
-      return;
+      const change=()=>location.replace(location.pathname+'?part='+part);
+      if (!part || !Module.gameId) return change();
+      switchLabel(Module.gameId);
+      return CFHub.ask(t('Сменить игру','Switch game'),
+        t('Перейти в ','Switch to ')+CFPackages[part].name+'?',change);
     }
     started = true;
     switchLabel(part);
@@ -282,7 +285,7 @@
     if (!byId('intro').checked && !args.includes('--skipintro')) args.push('--skipintro');
     window.Module = {
       canvas, gameId: part, arguments: args,
-      locateFile: name => new URL('engine/' + name + '?v=10', document.baseURI).href,
+      locateFile: name => new URL('engine/' + name + '?v=11', document.baseURI).href,
       preRun: [function (mod) {
         if (!part) return;
         const base = part === 1 ? '/Data/Dos_CD' : '/Data/Dos2_CD';
@@ -306,7 +309,7 @@
       onAbort(reason) { console.error(reason); fail(t('Движок остановился.','The game engine stopped.')); }
     };
     const script = document.createElement('script');
-    script.src = 'engine/OpenFodder.js?v=10';
+    script.src = 'engine/OpenFodder.js?v=11';
     script.onerror = () => fail(t('Не удалось загрузить движок.','Could not load the game engine.'));
     document.body.append(script);
   }

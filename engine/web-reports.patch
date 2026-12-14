@@ -1,0 +1,100 @@
+diff --git a/Source/Fodder.cpp b/Source/Fodder.cpp
+index 000c4dd..936a03e 100644
+--- a/Source/Fodder.cpp
++++ b/Source/Fodder.cpp
+@@ -3724,6 +3724,10 @@ void cFodder::WonGame()
+     Image_FadeIn();
+     mMouse_Exit_Loop = false;
+ 
++#ifdef __EMSCRIPTEN__
++    while (!EM_ASM_INT({ return CFPhone.take(); }))
++        Video_Sleep();
++#else
+     for (int count = 10000; count >= 0; --count)
+     {
+         Video_Sleep();
+@@ -3731,6 +3735,7 @@ void cFodder::WonGame()
+         if (mPhase_Aborted || mMouse_Exit_Loop)
+             break;
+     }
++#endif
+ 
+     Image_FadeOut();
+ 
+diff --git a/Source/Service.cpp b/Source/Service.cpp
+index c0e5181..7535cf0 100644
+--- a/Source/Service.cpp
++++ b/Source/Service.cpp
+@@ -29,10 +29,6 @@ void cFodder::Service_Show() {
+     if (mParams->mSkipService)
+         return;
+ 
+-
+-#ifdef __EMSCRIPTEN__
+-    EM_ASM({ if (globalThis.CFPhone) CFPhone.scene("service", $0, $1); }, int(mGame_Data.mMission_Number), int(mGame_Data.mMission_Phase));
+-#endif
+     word_82176 = 0;
+ 
+ 	mWindow->SetScreenSize(mVersionCurrent->GetScreenSize());
+@@ -63,6 +59,10 @@ void cFodder::Service_KIA_Loop() {
+ 
+     if (Service_KIA_Troop_Prepare() < 0)
+         return;
++#ifdef __EMSCRIPTEN__
++    EM_ASM({ CFPhone.scene("service", $0, $1, "fallen"); },
++        int(mGame_Data.mMission_Number), int(mGame_Data.mMission_Phase));
++#endif
+ 
+     mSurface->clearBuffer();
+ 
+@@ -92,10 +92,11 @@ void cFodder::Service_KIA_Loop() {
+         Video_Sleep();
+         Video_Sleep();
+ 
+-        // Allow exit when all names have scrolled off-screen OR on mouse click.
+-        // Network_Stop() is called before Service_Show(), so there is no
+-        // desync risk — both machines run these screens independently.
++#ifdef __EMSCRIPTEN__
++        if (EM_ASM_INT({ return CFPhone.take(); })) {
++#else
+         if (mService_Promotion_Exit_Loop == -1 || mMouse_Exit_Loop) {
++#endif
+             mMouse_Exit_Loop = false;
+             mSurface->paletteNew_SetToBlack();
+             mService_ExitLoop = 1;
+@@ -115,6 +116,10 @@ void cFodder::Service_Promotion_Loop() {
+ 
+     if (Service_Promotion_Prepare_Draw() < 0)
+         goto loc_18001;
++#ifdef __EMSCRIPTEN__
++    EM_ASM({ CFPhone.scene("service", $0, $1, "promoted"); },
++        int(mGame_Data.mMission_Number), int(mGame_Data.mMission_Phase));
++#endif
+ 
+     mSurface->clearBuffer();
+     if (mVersionCurrent->isPC()) {
+@@ -143,8 +148,11 @@ void cFodder::Service_Promotion_Loop() {
+         Video_Sleep();
+         Video_Sleep();
+ 
+-        // Allow exit when all names have scrolled off-screen OR on mouse click.
++#ifdef __EMSCRIPTEN__
++        if (EM_ASM_INT({ return CFPhone.take(); })) {
++#else
+         if (mService_Promotion_Exit_Loop == -1 || mMouse_Exit_Loop) {
++#endif
+             mMouse_Exit_Loop = false;
+             mSurface->paletteNew_SetToBlack();
+             mService_ExitLoop = 1;
+@@ -288,6 +296,11 @@ void cFodder::Service_Draw_List() {
+ }
+ 
+ void cFodder::Service_ScrollUp_DrawList() {
++#ifdef __EMSCRIPTEN__
++    // Hold the last two lines clear of the header while waiting for the report button.
++    if (!mService_Draw_List.empty() && mService_Draw_List.back().mY <= 133)
++        return;
++#endif
+     mService_Promotion_Exit_Loop = -1;
+ 
+     for (auto& Draw : mService_Draw_List) {

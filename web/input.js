@@ -569,11 +569,7 @@
   menu.onclick = () => state ? key('p') : pause(true);
   el('menu-close').onclick = () => pause(false);
   el('resume').onclick = () => {
-    if (!paused || !state) return;
-    CFHub.confirm(t('Продолжить','Resume'),t('Вернуться в бой?','Return to battle?'),()=>{
-      el('hub').close();
-      key('p');
-    });
+    if (paused && state && !el('hub').open) key('p');
   };
   let press;
   function mapButton(button,action) {
@@ -668,7 +664,7 @@
     if (!view) return fallback;
     return Math.round((axis ? screenH/2 - view.t : screenW/2 - view.l) / view.scale);
   }
-  globalThis.CFPad = {frame, present, resize, terrain, advance: () => menuClick(screenW/2,screenH/2), poll, pause, overview:mapMode, end, center,
+  globalThis.CFPad = {frame, present, resize, terrain, poll, pause, overview:mapMode, end, center,
     get view() { return view; },
     get mapCommand() { return mapCommand; }, get state() { return state; }, get touch() { return touch; }};
 })();
