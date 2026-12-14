@@ -10,6 +10,8 @@
   const fresh = () => ({version:1,part,current:null,archive:{},record:{},started:false,complete:false});
   const mission = s => s.mMissionNumber, phase = s => s.mMission_Phase;
   let part, key, route, mode, missions, data, current, payload, revision;
+  let verified = 0, recovering = false;
+  const checks = new Map();
   let journal, resume = false, playing = false, cursor = 0, position = 0, ready = false, test = false;
   let lastReport, invalidated = false, previousValue, staged, insigniaPixels;
   function read(k) {
@@ -84,6 +86,16 @@
       j.events.every((e,i)=>Array.isArray(e) && e.length===2 && validInt(e[0],0,3*j.ticks-1) &&
         validInt(e[1],0,0x3ffffff) && (!i || e[0] > j.events[i-1][0]));
   }
+  // Optional points in the existing v1 journal. Older saves still replay to
+  // their final hash. Never replace the stored journal on an unverified run.
+  function readChecks(j) {
+    checks.clear();
+    if (!Array.isArray(j?.checks) || j.checks.length>16) return;
+    for (const mark of j.checks) {
+      if (Array.isArray(mark) && validInt(mark[0],1,j.ticks) && validInt(mark[1],-2147483648,2147483647))
+        checks.set(mark[0],mark[1]);
+    }
+  }
   function prepare(id,args) {
     part = id;
     key = 'cf-career-v1-' + part;
@@ -122,6 +134,15 @@
       try { if (validJournal(saved)) journal = saved; } catch {}
     }
     resume = !!journal;
+    readChecks(journal);
+    const retry = route?.recovery;
+    if (journal && retry?.token===journal.token && retry.hash===journal.hash &&
+        checks.has(retry.tick) && retry.tick<journal.ticks) {
+      const ticks = retry.tick;
+      recovering = true;
+      journal = {...journal,ticks,hash:checks.get(ticks),events:journal.events.filter(([n])=>n<3*ticks)};
+      for (const n of checks.keys()) if (n>ticks) checks.delete(n);
+    }
     if (!current) return 0;
     payload = JSON.stringify(current);
     return new TextEncoder().encode(payload).length;
@@ -146,7 +167,7 @@
   function begin(values,number,step) {
     CFHub.battle(number,step);
     if (mode !== 'story') return 0;
-    cursor = position = 0;
+    verified = cursor = position = 0;
     playing = true;
     previousValue = undefined;
     if (journal) {
@@ -154,6 +175,7 @@
       CFHub.restoring(true);
       return journal.ticks;
     }
+    checks.clear();
     journal = {format:1,token:data.token,seed:Array.from(values),events:[],ticks:0};
     data.started = true;
     write();
@@ -172,20 +194,43 @@
     }
     return value;
   }
-  function tick(hash) {
+  function checkpointDue() {
+    return checks.has(position/3);
+  }
+  function tick(hash,remaining=0) {
     if (!playing || !journal) return true;
     if (resume) {
+      if (remaining) {
+        const n = journal.ticks-remaining;
+        if (position===n*3 && checks.get(n)===hash) verified=n;
+        return true;
+      }
       resume = false;
-      CFHub.restoring(false);
       if (hash !== journal.hash || position !== journal.ticks*3) {
         playing = false;
         return false;
+      }
+      CFHub.restoring(false);
+      if (recovering) {
+        recovering = false;
+        flush();
+        const note = document.getElementById('career-warning');
+        if (note.hidden) {
+          const message=t('Бой продолжен с предыдущей точки','Resumed from the previous checkpoint');
+          note.textContent=message;
+          note.hidden=false;
+          setTimeout(()=>{if (note.textContent===message) note.hidden=true;},3500);
+        }
       }
       return true;
     }
     journal.ticks++;
     journal.hash = hash;
-    if (journal.ticks===1 || journal.ticks % 48===0) flush();
+    if (journal.ticks===1 || journal.ticks % 48===0) {
+      checks.set(journal.ticks,hash);
+      if (checks.size>16) checks.delete(checks.keys().next().value);
+      flush();
+    }
     return true;
   }
   function flush() {
@@ -195,7 +240,7 @@
     const end = journal.ticks*3;
     let len = journal.events.length;
     while (len && journal.events[len-1][0]>=end) --len;
-    staged = {...journal,events:journal.events.slice(0,len)};
+    staged = {...journal,checks:[...checks],events:journal.events.slice(0,len)};
     try { localStorage.setItem(key+'-battle', JSON.stringify(staged)); } catch { warn(); }
   }
   function clearBattle() {
@@ -226,11 +271,21 @@
     }
   }
   function result(status) {
-    if (status<=0) {
+    ready = false;
+    if (status===-1) {
+      playing = resume = false;
+      if (journal && !route?.recovery && !invalidated && read(key)?.revision===revision) {
+        // One clean restart only. Without verified points (v8), retry the
+        // complete recording once. A second failure leaves the backup intact.
+        const recovery={token:journal.token, hash:journal.hash, tick:verified};
+        CFHub.restoring(true);
+        if (restart({mode:'story',auto:true,recovery})) return;
+      }
+      CFHub.restoring(false);
+    } else if (status===0) {
       CFHub.restoring(false);
       clearBattle();
     }
-    ready = false;
     CFHub.result(status,lastReport);
   }
   function restart(request={mode:'story'}) {
@@ -243,6 +298,7 @@
       }
       if (url.href !== location.href) history.replaceState(null,'',url.href);
       location.reload();
+      return true;
     } catch { warn(); }
   }
   function retry(whole=false) {
@@ -308,7 +364,9 @@
   }
   function backup() {
     flush();
-    const content = {format:'cf-mobile-1',profile:data,battle:staged||journal};
+    const saved = !playing && read(key+'-battle');
+    const battle = validJournal(saved) ? saved : staged || journal;
+    const content = {format:'cf-mobile-1',profile:data,battle};
     return new File([JSON.stringify(content)], 'Cannon Fodder '+part+' - '+mission(data.current)+'-'+phase(data.current)+'.json',{type:'application/json'});
   }
   function parse(text) {
@@ -344,7 +402,7 @@
   }
   addEventListener('pagehide',flush);
   document.addEventListener('visibilitychange',()=>{if(document.hidden)flush();});
-  globalThis.CFRun = {names,badges,prepare,boot,checkpoint,begin,input,tick,flush,won,result,
+  globalThis.CFRun = {names,badges,prepare,boot,checkpoint,checkpointDue,begin,input,tick,flush,won,result,
     retry,restart,reset,legacy,oldSaves,backup,replace,parse,alive,palette,testMode,
     insignia(heap,address) { insigniaPixels=heap.slice(address,address+48*16*16); },
     invalid(){ invalidated=true; warn(); },

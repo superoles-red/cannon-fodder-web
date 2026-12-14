@@ -12,6 +12,7 @@
   const save = (key, value) => { try { localStorage.setItem('cf-' + key, value); } catch {} };
   const read = key => { try { return localStorage.getItem('cf-' + key); } catch {} };
   let left = read('hand') === 'left';
+  let displayed, help = false, shiftX=0, shiftY=0;
   let state, view, contact, hold, armed = -1, paused = false, overview = false;
   let revealSquad = false, mapCommand = 0;
   let screenW = 0, screenH = 0, frameKey = '', nextDraw = 0;
@@ -23,7 +24,7 @@
     player.classList.toggle('left', left);
     select('hand',left ? 'left' : 'right');
     menu.textContent = state ? t('Пауза','Pause') : t('Меню','Menu');
-    for (const [id,ru,en] of [['map','Карта','Map'],
+    for (const [id,ru,en] of [['map','Карта','Map'],['squad-help','Как управлять отрядами','How to manage squads'],
       ['grenade','Граната','Grenade'],['rocket','Ракета','Rocket'],['drawer','Бойцы','Squad']])
       el(id).setAttribute('aria-label',t(ru,en));
   }
@@ -54,8 +55,13 @@
     }
     layout();
   }
-  function track() {
-    const x = state.cameraX + state.x, y = state.cameraY + state.y;
+  // frame() prepares the next buffer. Move the DOM only when SDL presents
+  // that same buffer. Otherwise an idle native scroll shakes the whole map.
+  function present() {
+    if (!state || overview) return 0;
+    if (paused) return textureShift();
+    displayed = state;
+    const x = displayed.cameraX + displayed.x, y = displayed.cameraY + displayed.y;
     // Ignore small changes of stance and a leader shuffling in place.
     // A change of squad takes effect immediately, even at close range.
     if (!focus) focus = {x,y};
@@ -68,7 +74,20 @@
       lastTime = performance.now();
       animation = requestAnimationFrame(follow);
     }
-    layout();
+    layout(true);
+    return textureShift();
+  }
+  function textureShift() {
+    return shiftX || shiftY ? (shiftX+128) | ((shiftY+128)<<8) : 0;
+  }
+  // Keep the canvas fixed while the internal origin settles. Only use
+  // invisible spare pixels, leaving room for the next tracking frame.
+  function align(camera,base,start,length,size,scale) {
+    if (!touch || base===undefined) return 0;
+    const d = camera-base;
+    if (Math.abs(d)>40) return 0;
+    const spare = d<0 ? -start : start+size*scale-length;
+    return spare >= (Math.abs(d)+6)*scale ? d : 0;
   }
 
   // Fill only otherwise empty margins. The source is the current level's
@@ -88,7 +107,6 @@
     terrainKey = key;
     lastSample = now;
     edgeKey = '';
-    drawEdges();
   }
   function drawEdges() {
     if (!terrainKey || !view?.margin) { edges.hidden = true; return; }
@@ -110,9 +128,9 @@
       }
     }
   }
-  function layout() {
-    if (!state || !focus || !screenW || !screenH || overview) return;
-    const {mapW,mapH,cameraX,cameraY,size} = state;
+  function layout(presenting=false) {
+    if (!displayed || !focus || !screenW || !screenH || overview) return;
+    const {mapW,mapH,cameraX,cameraY,size} = displayed;
     const w = screenW, h = screenH;
     const mw = clamp(mapW - cameraX,1,size), mh = clamp(mapH - cameraY,1,size);
     const scale = Math.max(Math.sqrt(w*h / (272*200*area)),w/size,h/size);
@@ -131,18 +149,27 @@
     };
     const l = offset(w,mapW,focus.x,cameraX,pad.left,pad.right);
     const top = offset(h,mapH,focus.y,cameraY,pad.top,pad.bottom);
-    const key = [scale,mw,mh,size,w,h].join();
+    if (presenting) {
+      shiftX=align(cameraX,view?.baseX,l,w,size,scale);
+      shiftY=align(cameraY,view?.baseY,top,h,size,scale);
+    }
+    const key = [scale,mw,mh,size,w,h,shiftX,shiftY].join();
     const style = canvas.style;
     if (key !== frameKey) {
       frameKey = key;
       style.setProperty('--cw',(size+48)*scale+'px');
       style.setProperty('--ch',size*scale+'px');
-      style.clipPath = 'inset(0 '+((size-mw)*scale)+'px '+((size-mh)*scale)+'px '+(48*scale)+'px)';
+      const clip = [shiftY,size-mw-shiftX,size-mh-shiftY,48+shiftX];
+      style.clipPath = 'inset('+clip.map(n=>Math.max(0,n)*scale+'px').join(' ')+')';
       screen.classList.add('field');
-    } else if (view && view.l === l && view.t === top) return;
-    view = {l,t:top,scale,mw,mh,margin:l>0.5 || top>0.5 || l+mw*scale<w-0.5 || top+mh*scale<h-0.5};
-    style.setProperty('--cx',(l-48*scale)+'px');
-    style.setProperty('--cy',top+'px');
+    } else if (view && view.l===l && view.t===top && view.cameraX===cameraX && view.cameraY===cameraY) {
+      if (!edgeKey && view.margin) drawEdges();
+      return;
+    }
+    view = {l,t:top,scale,mw,mh,cameraX,cameraY,baseX:cameraX-shiftX,baseY:cameraY-shiftY,
+      margin:l>0.5 || top>0.5 || l+mw*scale<w-0.5 || top+mh*scale<h-0.5};
+    style.setProperty('--cx',(l-(48+shiftX)*scale)+'px');
+    style.setProperty('--cy',(top-shiftY*scale)+'px');
     drawEdges();
   }
   function normalScreen() {
@@ -152,6 +179,7 @@
     screen.classList.remove('field');
     canvas.style.clipPath = '';
     frameKey = '';
+    shiftX=shiftY=0;
     view = null;
   }
   const pad = {top:0,bottom:0,left:0,right:0};
@@ -221,7 +249,7 @@
     state = {size, mapW, mapH, cameraX, cameraY,
       x: x === -1 ? state?.x ?? size/2 : x,
       y: y === -1 ? state?.y ?? size/2 : y, team, offsets, counts, ammo, current, enabled, ready};
-    track();
+    if (!displayed) present();
     // A split updates the counts first. Wait for the PC to finish its
     // multi-frame redraw so old names never appear under a new emblem.
     if (!ready || performance.now() < nextDraw) return;
@@ -278,7 +306,7 @@
     }
   }
   function showRoster(open) {
-    drawer.hidden = !open;
+    el('squad-help').hidden = drawer.hidden = !open;
     squad.setAttribute('aria-expanded', String(open));
     if (open) {
       arm(-1); nextDraw = 0;
@@ -315,7 +343,8 @@
   },true);
   window.addEventListener('pointerdown',e => {
     suppressClick=false;
-    if (!drawer.hidden && !drawer.contains(e.target) && !squad.contains(e.target) && e.target !== canvas)
+    if (!drawer.hidden && !help && !drawer.contains(e.target) && !squad.contains(e.target) &&
+        e.target !== el('squad-help') && e.target !== canvas)
       showRoster(false);
   },true);
   function arm(index) {
@@ -358,8 +387,8 @@
     const {scale, l, t:top, mw, mh} = view;
     return {
       world: true,
-      x: state.cameraX + clamp(Math.floor((t.x - l) / scale), 0, mw - 1),
-      y: state.cameraY + clamp(Math.floor((t.y - top) / scale), 0, mh - 1)
+      x: view.cameraX + clamp(Math.floor((t.x - l) / scale), 0, mw - 1),
+      y: view.cameraY + clamp(Math.floor((t.y - top) / scale), 0, mh - 1)
     };
   }
   function poll(ready=true) {
@@ -435,9 +464,6 @@
     }
     contact = null;
   }
-  for (const type of ['pointerdown','pointermove','pointerup','pointercancel','lostpointercapture'])
-    window.addEventListener(type, pointer, {capture:true,passive:false});
-
   // Only cinematics use an SDL click. The overview has its own command.
   let releaseTimer, release;
   function menuClick(x,y) {
@@ -458,8 +484,25 @@
       which:letter.toUpperCase().charCodeAt(0),bubbles:true,cancelable:true
     }));
   }
+  el('squad-help').onclick=()=>{
+    if (!state || drawer.hidden || paused || overview || help) return;
+    help=true;
+    key('p');
+  };
   function pause(value) {
     cancel();
+    if (help) {
+      paused=value;
+      if (value) {
+        if (Module.gameId) CFRun.flush();
+        CFHub.squadHelp(()=>{el('hub').close();key('p');});
+      } else {
+        help=false;
+        canvas.focus({preventScroll:true});
+        present();
+      }
+      return;
+    }
     showRoster(false);
     el('stage').inert=el('controls').inert=screen.inert=value;
     if (value) {
@@ -497,7 +540,8 @@
     cancel();
     arm(-1);
     showRoster(false);
-    state = null;
+    state = displayed = null;
+    help=false;
     mapCommand=0;
     anchor = focus = null; terrainKey = edgeKey = "";
     overview = paused = false;
@@ -518,19 +562,19 @@
       key('p');
     });
   };
+  let press;
   function mapButton(button,action) {
-    let press;
     button.onpointerdown = e => {
       if (!e.isPrimary || e.button!==0 || button.disabled) return;
       e.stopPropagation();
       e.preventDefault();
       cancel();
       if (e.isTrusted) button.setPointerCapture(e.pointerId);
-      press={id:e.pointerId,x:e.clientX,y:e.clientY};
+      press={button,id:e.pointerId,x:e.clientX,y:e.clientY};
     };
     button.onpointercancel=()=>{press=null;};
     button.onpointerup=e=>{
-      if (press?.id!==e.pointerId) return;
+      if (press?.id!==e.pointerId || press.button!==button) return;
       e.preventDefault();
       e.stopPropagation();
       const moved=Math.hypot(e.clientX-press.x,e.clientY-press.y);
@@ -551,7 +595,57 @@
   mapButton(el('map'),()=>overviewRequest(true));
   mapButton(el('close-map'),()=>overviewRequest(false));
   el('plan').onclick=()=>overviewRequest(false);
-  window.addEventListener('blur', () => { cancel(); release?.(); });
+  // Recheck the painted buttons at both ends of a tap. In particular,
+  // WebKit can deliver an old click target after rotating the camp screen.
+  let tap;
+  function commandAt(e) {
+    if (el('hub').open || el('options').open || !el('launcher').hidden || !el('files').hidden) return;
+    const selector = shade.hidden ? '#menu-key,#scene-content button,#skip' : '#shade button';
+    for (const button of player.querySelectorAll(selector)) {
+      if (button.disabled || button.closest('[inert]')) continue;
+      const r=button.getBoundingClientRect();
+      if (e.clientX>=r.left && e.clientX<r.right && e.clientY>=r.top && e.clientY<r.bottom) return button;
+    }
+  }
+  window.addEventListener('pointerdown',e=>{
+    if (!e.isPrimary || e.pointerType!=='touch' || state && shade.hidden) return;
+    const button=commandAt(e);
+    if (!button) return;
+    tap={button,id:e.pointerId,x:e.clientX,y:e.clientY};
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  },true);
+  window.addEventListener('pointerup',e=>{
+    if (tap?.id!==e.pointerId) return;
+    const {button,x,y}=tap;
+    tap=null;
+    suppressClick=true;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (Math.hypot(e.clientX-x,e.clientY-y)<18 && commandAt(e)===button) button.click();
+  },true);
+  window.addEventListener('pointercancel',()=>{tap=null;},true);
+  for (const type of ['pointerdown','pointermove','pointerup','pointercancel','lostpointercapture'])
+    window.addEventListener(type, pointer, {capture:true,passive:false});
+
+  function interrupt() {
+    for (const [node,point] of [[canvas,contact],[squad,grip],[press?.button,press]]) {
+      if (point && node.hasPointerCapture(point.id)) node.releasePointerCapture(point.id);
+    }
+    tap=grip=press=null;
+    suppressClick=true;
+    cancel();
+    release?.();
+  }
+  function resize() {
+    interrupt();
+    screenW=screen.clientWidth;
+    screenH=screen.clientHeight;
+    frameKey=edgeKey='';
+    measureControls();
+    requestAnimationFrame(measureControls);
+  }
+  window.addEventListener('blur',interrupt);
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) return;
     cancel();
@@ -561,6 +655,7 @@
     if (!view) return fallback;
     return Math.round((axis ? screenH/2 - view.t : screenW/2 - view.l) / view.scale);
   }
-  globalThis.CFPad = {frame, terrain, advance: () => menuClick(screenW/2,screenH/2), poll, pause, overview:mapMode, end, center,
+  globalThis.CFPad = {frame, present, resize, terrain, advance: () => menuClick(screenW/2,screenH/2), poll, pause, overview:mapMode, end, center,
+    get view() { return view; },
     get mapCommand() { return mapCommand; }, get state() { return state; }, get touch() { return touch; }};
 })();

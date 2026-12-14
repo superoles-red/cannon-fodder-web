@@ -73,8 +73,8 @@ async function checkSquads(page,output) {
   await active(1,2);
   await page.waitForTimeout(340);
   const [x,y]=await page.evaluate(([lx,ly])=>{
-    const s=CFPad.state, r=document.querySelector('#canvas').getBoundingClientRect();
-    return [r.left+(48+lx-s.cameraX)*r.width/(s.size+48),r.top+(ly-s.cameraY)*r.height/s.size];
+    const {l,t,scale,cameraX,cameraY}=CFPad.view;
+    return [l+(lx-cameraX)*scale,t+(ly-cameraY)*scale];
   },leader);
   await page.touchscreen.tap(x,y+3);
   await active(0,1);
@@ -153,6 +153,7 @@ async function run() {
       assert(await page.locator('#update-game').isVisible());
       assert.equal(await page.locator('#zoom,#areas').count(),0);
       assert.equal(await page.locator('#sound').getAttribute('type'),'range');
+      assert.equal(await page.locator('#new-campaign').innerText(),'Сбросить прогресс');
       await page.locator('#new-campaign').tap();
       await page.waitForTimeout(310);
       await page.locator('#confirm').tap();
@@ -162,6 +163,12 @@ async function run() {
       assert.equal(await page.locator('#hub-body .entry').count(),24);
       assert.equal(await page.locator('#hub-body .entry:not(:disabled)').count(),1);
       await page.locator('#hub-back').tap();
+      for (const [width,height] of [[390,844],[844,390]]) {
+        await page.setViewportSize({width,height});
+        await page.locator('#advance').tap();
+        await page.locator('#confirm').waitFor();
+        await page.locator('#hub-back').tap();
+      }
       await page.locator('#personnel').tap();
       assert.equal(await page.locator('#hub-body article').count(),2);
       const first=page.locator('#hub-body .soldier').first();
@@ -237,6 +244,11 @@ async function run() {
       await page.waitForTimeout(180);
       assert(await page.locator('#drawer').isVisible(), 'squad panel did not open');
       await page.screenshot({path:path.join(output,'roster.png')});
+      await page.locator('#squad-help').tap();
+      await page.locator('#hub.squad-tips').waitFor();
+      assert.equal(await page.locator('#hub-body strong').count(),3);
+      await page.locator('#hub-back').tap();
+      await page.waitForFunction(()=>!document.querySelector('#hub').open && !document.querySelector('#drawer').hidden);
       await page.locator('#squad').tap();
       assert(await page.locator('#drawer').isHidden(), 'squad panel did not close');
       await page.evaluate(() => {
@@ -313,7 +325,7 @@ async function run() {
       // navigations. Exercise its cache and controlled reload here and
       // separately test cold starts with the HTTP server shut down.
       assert(await page.evaluate(async () => !!navigator.serviceWorker.controller &&
-        !!await caches.match(new URL('./engine/OpenFodder.wasm?v=8', location.href))));
+        !!await caches.match(new URL('./engine/OpenFodder.wasm?v='+document.documentElement.dataset.build, location.href))));
       if (engine !== 'webkit') await context.setOffline(true);
       await page.reload();
       await page.waitForFunction(() => !!window.Module?.SDL3?.makePointerEventCStruct, undefined, {timeout:15000});

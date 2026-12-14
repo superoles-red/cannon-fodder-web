@@ -1,29 +1,29 @@
 // Public shell only. Never cache a personal URL, campaign ZIP or progress.
-const version = '8';
+const version = '9';
 const prefix = 'openfodder-' + self.registration.scope + '-';
 const root = self.registration.scope;
 const files = {
-  'index.html': 'zEZSbQmCHLMQdCcMFjhn/wT7+ysr0SBZZZeYKx147Lc=',
+  'index.html': '6pC2obt48FNnfpju1iOqImteA9pkZ9/Fx0Yxpux/oNU=',
   'manifest.webmanifest': 'MXI7uv57yonElK4R7VyNr8WjFSpiZxPoGlR+3ic5R+Q=',
   'icon-192.png': 'EDK+k89y0GA3nQ05FLKT47ay6XGPeMcCcB9taGHglQ0=',
   'icon-512.png': 'd4zXEm33moA1LND81sp0p7WGe9O8F0TtYWiDKGl2/GA=',
-  'style.css?v=8': 'CLmVqYOj10ld9/oBgw0GEUkKQm9nhWIdFC38riP6ewo=',
+  'style.css?v=9': 'oV0nBoJPPlb2FmY8ucxKRngyGRUpL5VXzEwK5TtUwkQ=',
   'panel.woff': 'f00fppOrmSVkgRI331Y3I9Mgab8RoaxQEGWsnKcaIJg=',
   'title.png': 'IUZo+BB+sQcuxhxtO6GUPunweRaxkpEGwUAChqIGXCE=',
   'briefing-frame.png': 'EZDH2CdH/8MtONrWDOCow+5nNCMxk/6ENZWLsx8FksI=',
   'localization.js?v=6': 'MWqFrno/R6GnkN0QU3ZcQxt7YDl4kN5rDAgq9IyCCp0=',
-  'phone.js?v=8': 'b0jM6TV79G2YbLGaipzTypdyYBdSXGL2WzYLoShRAxQ=',
-  'career.js?v=6': 'wwThr+ao0l9NO9doZ965RvA9TIr50aFGjnghqCS6pIw=',
-  'campaign-ui.js?v=8': '9eKISK65nVxRTIKpQZXD95bNkcEBC2wRymbrDcZqSQc=',
+  'phone.js?v=9': 'snHe+ndDoxtNuWSND+uOaP9f5HPEnVfCdHk20KixoUM=',
+  'career.js?v=9': 'MU46wR3zC00aG0v9yIB8S55m9tX0Jeoi7aNaLmIdZns=',
+  'campaign-ui.js?v=9': 'ryAugih5OhrI7ze7T9qLE3jID1QwMYxYw3w1kwPvuFc=',
   'packages.js': 'Qd8Elj+CA2xDB52OcX7wMXSEXovUpHPIfKHVCuwwFWk=',
-  'input.js?v=8': 'KKP/0N/v17gA9dmCM25Q9pVNlU8uHvJ90dRvm5PABuQ=',
-  'update.js?v=8': '0muvRuOJ8eYR1Py38y3k2knFrI0byYDvLzjMtikIME8=',
-  'app.js?v=8': 'prQIlNPAHKmx9bgErallRY8MrHdRqjpPCifZQYz6BVs=',
-  'engine/OpenFodder.js?v=8': 'Lt3M8nMuEJqPMX+Grtl4SfA+UWXMe6NxBlTNraRM26U=',
-  'engine/OpenFodder.wasm?v=8': '4G00MGbWGxjO24DZ5z7JMS1YsbmWDOMIaEYW3Qc7zYg=',
-  'engine/OpenFodder.data?v=8': 'H0+jzX41iw/1x4KbjSV9Yd6B9hlnaxFTid+r6vf5KrU='
+  'input.js?v=9': 'dlHi/VF+RVg/EFrm1A+DkjyNf6PMf5sbbjMmz0C1XVM=',
+  'update.js?v=9': '0muvRuOJ8eYR1Py38y3k2knFrI0byYDvLzjMtikIME8=',
+  'app.js?v=9': 'sJtxpS9AsM0Kn8Z+7Pp45Fk9F5kxK+ZKS5zxK5wIYgQ=',
+  'engine/OpenFodder.js?v=9': 'G2vSBxir20ydcvhQwjonJjXMz7cQ4LHOOIY4cAjPFHI=',
+  'engine/OpenFodder.wasm?v=9': 'w21I/seTy3NhtTwo/ViRlmmTIXJLWL6orVChdBzLueM=',
+  'engine/OpenFodder.data?v=9': 'H0+jzX41iw/1x4KbjSV9Yd6B9hlnaxFTid+r6vf5KrU='
 };
-const cacheName = prefix + 'mobile-' + version + '-5c848fa1cd81';
+const cacheName = prefix + 'mobile-' + version + '-f6aa7578f54a';
 const assets = new Map(Object.keys(files).map(name => [new URL(name,root).href, files[name]]));
 function request(url) {
   return new Request(url, {cache:'reload', integrity:'sha256-'+assets.get(url)});

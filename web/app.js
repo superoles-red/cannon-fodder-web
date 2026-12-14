@@ -13,7 +13,7 @@
   const params = new URLSearchParams(location.search);
   const sequel = byId('sequel');
   const packageKey = part => 'campaign-zip-' + part;
-  const android = navigator.userAgentData?.platform === 'Android' || /Android/i.test(navigator.userAgent);
+  const lastPartKey = 'cf-last-part';
   let titleURL, installEvent;
   let locked = false;
   let started = false;
@@ -78,12 +78,16 @@
     const link = document.createElement('a');
     link.href = URL.createObjectURL(file);
     link.download = file.name;
-    document.body.append(link);
+    // A modal makes everything outside it inert, including download links.
+    (document.querySelector('dialog[open]') || document.body).append(link);
     link.click();
     link.remove();
     setTimeout(()=>URL.revokeObjectURL(link.href),60000);
   }
-  const supports = file => !android && !!navigator.share && !!navigator.canShare?.({files:[file]});
+  function supports(file) {
+    try { return !!navigator.share && !!navigator.canShare?.({files:[file]}); }
+    catch { return false; }
+  }
   async function send(file) {
     try { await navigator.share({files:[file]}); }
     catch (e) { if (e.name !== 'AbortError') throw e; }
@@ -188,9 +192,18 @@
           const response = await fetch('./_original', {cache: 'no-store'});
           if (response.ok) games.set(1, legacy(await verifiedBytes(await response.blob())));
         }
-        if (games.size === 1 && !params.has('manage') && !params.has('local') && !status.textContent)
-          launch = games.keys().next().value;
-        if (games.has(Number(params.get('part')))) launch = Number(params.get('part'));
+        if (!params.has('manage')) {
+          const requested = Number(params.get('part'));
+          if (games.has(requested)) launch = requested;
+          else if (!params.has('local') && !status.textContent) {
+            if (games.size === 1) launch = games.keys().next().value;
+            else {
+              let last;
+              try { last = Number(localStorage.getItem(lastPartKey)); } catch {}
+              if (games.has(last)) launch = last;
+            }
+          }
+        }
       }
     } catch (error) { status.textContent = error.message; }
     refreshLaunch();
@@ -249,7 +262,7 @@
     byId('launcher').hidden = true;
     byId('player').hidden = false;
     gameStatus.textContent = t('Загрузка игры…','Loading game…');
-    canvas.focus();
+    canvas.focus({preventScroll:true});
     byId('loading').hidden = false;
     if (part === 2 && titleURL) byId('loading').querySelector('img').src = titleURL;
     player.append(byId('options'));
@@ -260,7 +273,7 @@
     if (!byId('intro').checked && !args.includes('--skipintro')) args.push('--skipintro');
     window.Module = {
       canvas, gameId: part, arguments: args,
-      locateFile: name => new URL('engine/' + name + '?v=8', document.baseURI).href,
+      locateFile: name => new URL('engine/' + name + '?v=9', document.baseURI).href,
       preRun: [function (mod) {
         if (!part) return;
         const base = part === 1 ? '/Data/Dos_CD' : '/Data/Dos2_CD';
@@ -272,16 +285,19 @@
       printErr: line => console.warn(line),
       setStatus: message => { if (message) gameStatus.textContent = t('Загрузка игры…','Loading game…'); },
       onRuntimeInitialized() {
+        if (part && !location.hash.startsWith('#play=')) {
+          try { localStorage.setItem(lastPartKey,String(part)); } catch {}
+        }
         gameStatus.textContent = storageWarning;
         if (storageWarning) setTimeout(() => {
           if (gameStatus.textContent === storageWarning) gameStatus.textContent = '';
         }, 6500);
-        canvas.focus();
+        canvas.focus({preventScroll:true});
       },
       onAbort(reason) { console.error(reason); fail(t('Движок остановился.','The game engine stopped.')); }
     };
     const script = document.createElement('script');
-    script.src = 'engine/OpenFodder.js?v=8';
+    script.src = 'engine/OpenFodder.js?v=9';
     script.onerror = () => fail(t('Не удалось загрузить движок.','Could not load the game engine.'));
     document.body.append(script);
   }
@@ -320,7 +336,7 @@
       } else {
         await (player.requestFullscreen || player.webkitRequestFullscreen).call(player);
       }
-      canvas.focus();
+      canvas.focus({preventScroll:true});
     } catch (error) { console.warn(error); }
   };
   const updateFullscreen = () => { fullscreen.textContent = document.fullscreenElement || document.webkitFullscreenElement ? t('Свернуть','Exit fullscreen') : t('На весь экран','Fullscreen'); };

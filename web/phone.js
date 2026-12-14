@@ -13,7 +13,7 @@
   const labels = Array.from(document.querySelectorAll('[data-en]'), node => [node,node.textContent]);
   let current = '', mission = 0, phase = 0;
   let command = 0, pending = false, campaign, selected = -1, name = '', writing, rows;
-  let lastHill = 0;
+  let lastHill = 0, skipRequested = false;
   const sound = el('sound');
   sound.value = read('volume') ?? (read('sound') === 'off' ? 0 : 100);
   const showVolume = () => {
@@ -243,6 +243,7 @@
     }
   }
   function leave() {
+    skipRequested = false;
     current = '';
     command = 0;
     el('backdrop').hidden = true;
@@ -301,7 +302,11 @@
   };
   el('load-game').onclick = () => send(2);
   el('save-game').onclick = () => send(3);
-  el('skip').onclick = () => CFPad.advance();
+  el('skip').onclick = () => {
+    // A short synthetic click can fall entirely inside a native fade.
+    if (current==='flight' || current==='intro') skipRequested=true;
+    else CFPad.advance();
+  };
 
   // File names are display strings only. The engine chooses the real path
   // from its filtered save list and also handles overwrite confirmation.
@@ -369,16 +374,44 @@
   el('file-form').onsubmit = e => { e.preventDefault(); if (!submit.disabled) send(2); };
   el('file-cancel').onclick = () => send(1);
   el('file-delete').onclick = () => { if (selected >= 0) send(7); };
-  const fit = () => {
-    const vv = window.visualViewport;
-    files.style.height = (vv?.height || innerHeight)+'px';
+  // Size the stage and its hit targets from one viewport. Safari may send
+  // several intermediate sizes and settle after the orientation event.
+  const vv = window.visualViewport, player = el('player');
+  let settle, request, bounds = '';
+  function fit() {
+    const keyboard = !files.hidden && document.activeElement===input;
+    const visual = vv && Math.abs(vv.scale-1)<.01 && !keyboard;
+    const w = visual ? vv.width : innerWidth, h = visual ? vv.height : innerHeight;
+    if (!w || !h) return;
+    files.style.height = (vv?.height || h)+'px';
     files.style.top = (vv?.offsetTop || 0)+'px';
-  };
-  window.visualViewport?.addEventListener('resize',fit);
-  window.visualViewport?.addEventListener('scroll',fit);
-  window.addEventListener('resize',fit);
+    if (keyboard) return;
+    const next = [w,h].join();
+    if (bounds!==next) {
+      bounds=next;
+      lastTap=null;
+      player.style.width=w+'px';
+      player.style.height=h+'px';
+      el('scene-content').scrollTop=0;
+      window.CFPad?.resize();
+    }
+    if (!player.hidden && (scrollX || scrollY)) window.scrollTo(0,0);
+  }
+  function changed(e) {
+    if (e.type==='orientationchange' || e.type==='change' || e.type==='pageshow') bounds='';
+    fit();
+    cancelAnimationFrame(request);
+    request=requestAnimationFrame(fit);
+    clearTimeout(settle);
+    settle=setTimeout(fit,280);
+  }
+  vv?.addEventListener('resize',changed);
+  vv?.addEventListener('scroll',changed);
+  window.screen.orientation?.addEventListener('change',changed);
+  for (const event of ['resize','orientationchange','pageshow']) window.addEventListener(event,changed);
   fit();
   language(CFText.language);
   globalThis.CFPhone = {scene,hill,backdrop,plan,take,filesBegin,file,filesShow,confirmFile,select,t,copy,leave,audio,
+    get skipRequested() { return skipRequested; },
     leaving() { pending = true; }, get selected() { return selected; }, get name() { return name; }};
 })();

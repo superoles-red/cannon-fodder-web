@@ -6,7 +6,7 @@
   const hub=el('hub'), body=el('hub-body'), tabs=el('hub-tabs'), footer=el('hub-foot');
   const number = n => String(n).padStart(2,'0');
   const label = (m,p) => t('Миссия ','Mission ')+m+' · '+t('Этап ','Phase ')+p+'/'+run.missions[m-1].Phases.length;
-  let back;
+  let back, downloadURL;
   const node = (tag,text,cls) => {
     const n=document.createElement(tag);
     if (text!==undefined) n.textContent=text;
@@ -20,7 +20,16 @@
     parent.append(b);
     return b;
   }
+  function cleanDownload() {
+    if (downloadURL) {
+      const old = downloadURL;
+      downloadURL = null;
+      setTimeout(()=>URL.revokeObjectURL(old),60000);
+    }
+  }
+  hub.addEventListener('close',cleanDownload);
   function view(name,goBack=()=>hub.close(),type='') {
+    cleanDownload();
     back=goBack;
     el('hub-back').hidden=!back;
     el('hub-title').textContent=name;
@@ -87,7 +96,7 @@
       'Restore the original squad and undo progress in this mission.'),()=>run.retry(true),goBack);
   function resetCampaign() {
     const part=CFPackages[Module.gameId].name;
-    confirm(t('Новая кампания','New campaign'),part+' · '+t(
+    confirm(t('Сбросить прогресс','Reset progress'),part+' · '+t(
       'Начать с первой миссии? Текущий отряд и история прохождения будут потеряны.',
       'Start at mission one? Your current squad and campaign history will be lost.'),()=>{
       confirm(t('Сбросить прогресс','Reset progress'),t('Стереть прохождение ','Erase your progress in ')+part+
@@ -99,7 +108,7 @@
       setTimeout(()=>{final.disabled=false;},850);
     },records);
     el('confirm').textContent=t('Далее','Next');
-    action(body,'save-first',t('Скачать прогресс','Download progress'),saveProgress);
+    saveButton('save-first',resetCampaign);
   }
   const test=el('test-mode');
   try {test.checked=localStorage.getItem('cf-test-mode')==='on';} catch {}
@@ -210,6 +219,7 @@
     if(status<=0) {
       body.append(node('p',story ? t('Можно повторить этап с прежним составом. Резерв не уменьшится.',
         'Retry with the original squad and reserve.') : t('Кампания не изменилась.','Campaign unchanged.')));
+      if (status===-1 && story) saveButton('save-first',reopen);
       action(footer,'try-again',t('Повторить этап','Retry phase'),()=>run.retry(),'primary');
       if (story && p>1 && run.data.archive[n])
         action(footer,'retry-mission',t('Начать миссию заново','Restart mission'),()=>restartMission(reopen));
@@ -232,8 +242,73 @@
     'Replace this campaign only. Other games and original saves stay intact.') +
     (legacy?t(' В старом файле нет составов прошлых миссий. Статистика этапов начнётся с этой записи.',
       ' Older files lack past mission squads. Phase statistics begin with this save.'):'');
-  function saveProgress() {
-    CFShare.download(run.backup());
+  function squadHelp(close) {
+    view(t('Отряды','Squads'),close,'compact squad-tips');
+    const tips=[
+      [t('Разделить','Split'),t('Отметьте имена и нажмите эмблему над ними. Оставьте в отряде хотя бы одного бойца.',
+        'Tap names, then the emblem above them. Leave at least one soldier in the original squad.')],
+      [t('Выбрать','Select'),t('Нажмите эмблему нужного отряда. Всего их может быть три.',
+        'Tap an emblem to select a squad. You can have up to three.')],
+      [t('Объединить','Regroup'),t('На поле коснитесь бойца другого отряда. Дождитесь, пока группы встретятся.',
+        'Tap a soldier from another squad on the field and let the groups meet.')]
+    ];
+    for (const [name,text] of tips) {
+      const item=node('p');
+      item.append(node('strong',name),document.createTextNode(text));
+      body.append(item);
+    }
+  }
+  const apple=/iPhone|iPad|iPod/.test(navigator.userAgent) ||
+    (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1);
+  const android=/Android/.test(navigator.userAgent) || navigator.userAgentData?.platform==='Android';
+  // iOS Files may grey out backups with an extension it doesn't know.
+  // The import handler validates both the contents and the selected part.
+  if (apple) el('load-backup').removeAttribute('accept');
+  function downloadLink(file,id,label) {
+    const link=node('a',label,'file-link');
+    link.href=downloadURL=URL.createObjectURL(file);
+    link.download=file.name;
+    link.id=id;
+    body.append(link);
+    return link;
+  }
+  function saveButton(id,returnTo) {
+    action(body,id,t('Сохранить прогресс','Save progress'),e=>saveProgress(e.currentTarget,returnTo));
+  }
+  async function saveProgress(source,returnTo) {
+    const file=run.backup();
+    const picker=typeof window.showSaveFilePicker==='function';
+    let shareFile;
+    if (!picker && (apple || android || navigator.maxTouchPoints)) {
+      // Some share sheets reject JSON. Plain text carries the identical
+      // bytes and goes through the same validated restore path.
+      for (const f of [file,new File([file],file.name.replace(/\.json$/,'.txt'),{type:'text/plain'})]) {
+        if (CFShare.supports(f)) {shareFile=f;break;}
+      }
+    }
+    if (picker) {
+      try {
+        const handle=await window.showSaveFilePicker({suggestedName:file.name,
+          types:[{description:'Cannon Fodder',accept:{'application/json':['.json']}}]});
+        const stream=await handle.createWritable();
+        await stream.write(file);
+        await stream.close();
+        if (source.isConnected) source.textContent=t('Прогресс сохранён','Progress saved');
+        return;
+      } catch (e) { if (e.name==='AbortError' || !source.isConnected) return; }
+    }
+    view(t('Сохранить прогресс','Save progress'),returnTo,'compact files-view');
+    const note=node('p',apple && shareFile ?
+      t('Выберите «Сохранить в Файлы» и укажите папку.','Choose Save to Files and select a folder.') :
+      t('Сохраните файл. Обычно он попадает в «Загрузки».','Save the file. Look in Downloads for your copy.'));
+    body.append(note);
+    const direct=downloadLink(file,'download-backup',t('Скачать файл','Download file'));
+    body.append(node('small',t('Для переноса откройте ту же часть игры на другом устройстве и выберите «Файлы» → «Восстановить прогресс».',
+      'On your other device, open the same game and choose Files → Restore progress.')));
+    if (shareFile) {
+      try { await CFShare.send(shareFile); }
+      catch { note.textContent=t('Нажмите «Скачать файл» и откройте «Загрузки».','Tap Download file and open Downloads.'); }
+    } else if (!picker) direct.click();
   }
   function shareBuild() {
     view(t('Поделиться','Share'),records,'compact files-view');
@@ -250,19 +325,33 @@
         try { await CFShare.send(file); }
         catch { status.textContent=t('Скачайте ZIP и отправьте его из загрузок.','Download the ZIP and share it from Downloads.'); }
       });
-      action(body,'download-zip',t('Скачать ZIP','Download ZIP'),()=>CFShare.download(file));
+      downloadLink(file,'download-zip',t('Скачать ZIP','Download ZIP'));
     }
-    body.append(node('small',file?t('Для запуска нужны ссылка и ZIP.','The game needs the link and the ZIP.'):
+    body.append(node('small',file?t('Отправьте ссылку и ZIP отдельно. Прогресс останется у вас.',
+      'Send the link and ZIP separately. Your progress stays on this device.'):
       t('Ссылка открывает оболочку без файлов игры.','This link opens the launcher without game files.')),status);
+    const guide=node('details');
+    guide.append(node('summary',t('Как запустить на телефоне','How to play on a phone')));
+    const ios=node('p',t('iPhone · Откройте ссылку в Safari. В меню «Поделиться» выберите «На экран Домой».',
+      'iPhone · Open the link in Safari. Choose Share → Add to Home Screen.'));
+    const droid=node('p',t('Android · Откройте ссылку в Chrome. В меню ⋮ выберите «Добавить на главный экран» или «Установить».',
+      'Android · Open the link in Chrome. Choose ⋮ → Add to Home screen or Install.'));
+    guide.append(...(android?[droid,ios]:[ios,droid]),
+      node('p',t('Сохраните ZIP в «Файлы» или «Загрузки». Откройте значок игры, нажмите «Добавить игру из ZIP» и выберите архив без распаковки.',
+        'Save the ZIP to Files or Downloads. Launch the game from its icon, tap Add game from ZIP and select the unopened archive.')));
+    if (file && !CFShare.supports(file)) guide.append(node('p',t('Чтобы отправить архив, скачайте его и нажмите «Поделиться» в файловом менеджере.',
+      'Download the ZIP and use Share in your file manager.')));
+    guide.ontoggle=()=>{if (guide.open) guide.scrollIntoView({block:'nearest'});};
+    body.append(guide);
   }
   function records() {
     view(t('Файлы','Files'),()=>hub.close(),'compact files-view');
-    action(body,'export-career',t('Скачать прогресс','Download progress'),saveProgress);
+    saveButton('export-career',records);
     action(body,'import-career',t('Восстановить прогресс','Restore progress'),()=>el('load-backup').click());
     action(body,'share-build',t('Поделиться','Share'),shareBuild);
     const update=action(body,'update-game',t('Обновить игру','Update game'),()=>CFUpdate(update));
     update.setAttribute('aria-live','polite');
-    action(body,'new-campaign',t('Новая кампания','New campaign'),resetCampaign);
+    action(body,'new-campaign',t('Сбросить прогресс','Reset progress'),resetCampaign);
     const list=run.oldSaves();
     if (list.length) body.append(node('h2',t('Прежние сохранения','Previous saves')));
     list.forEach(s=>action(body,null,s.SaveName+' · '+label(s.mMissionNumber,s.mMission_Phase),
@@ -288,5 +377,5 @@
     badge.dataset.mission=number;
     badge.dataset.phase=step;
   }
-  globalThis.CFHub={camp,menu,confirm,missions,battle,result,insignia,restoring(value){ el('restoring').hidden=!value; }};
+  globalThis.CFHub={camp,menu,squadHelp,confirm,missions,battle,result,insignia,restoring(value){ el('restoring').hidden=!value; }};
 })();
