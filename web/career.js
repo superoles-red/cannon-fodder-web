@@ -9,6 +9,7 @@
   const alive = save => save.mMission_Troops.filter(s => s.mRecruitID >= 0);
   const fresh = () => ({version:1,part,current:null,archive:{},record:{},started:false,complete:false});
   const mission = s => s.mMissionNumber, phase = s => s.mMission_Phase;
+  const sameStage = (a,b) => a && b && mission(a)===mission(b) && phase(a)===phase(b);
   let part, key, route, mode, missions, data, current, payload, revision;
   // Replaying a recorded pointer stream requires the original SDL size.
   // v9 and earlier used 34 rows. New battles have room for tall phones.
@@ -36,6 +37,7 @@
       data.revision = newToken();
       localStorage.setItem(key,JSON.stringify(data));
       revision = data.revision;
+      return true;
     } catch { warn(); }
   }
   function validSave(s) {
@@ -84,11 +86,24 @@
   function validJournal(j,profile=data) {
     return j && j.format===1 && (j.rows===undefined || j.rows===34 || j.rows===40) &&
       j.token===profile.token && profile.started && !profile.complete &&
+      // Older journals only had a per-stage token. New ones also bind
+      // the recording to the actual mission and phase loaded by the engine.
+      ((j.number===undefined && j.step===undefined) ||
+        (profile.current && j.number===mission(profile.current) && j.step===phase(profile.current))) &&
       validInt(j.ticks,1,150000) && validInt(j.hash,-2147483648,2147483647) &&
       Array.isArray(j.seed) && j.seed.length===6 && j.seed.every(n=>validInt(n,-32768,32767)) &&
       Array.isArray(j.events) && j.events.length <= j.ticks*3 && j.events[0]?.[0]===0 &&
       j.events.every((e,i)=>Array.isArray(e) && e.length===2 && validInt(e[0],0,3*j.ticks-1) &&
         validInt(e[1],0,0x3ffffff) && (!i || e[0] > j.events[i-1][0]));
+  }
+  function validVictory(saved) {
+    if (saved?.format!=='victory-1' || saved.token!==data.token || !data.started ||
+        !validSave(saved.end) || !sameStage(saved.end,current)) return false;
+    const n=mission(current), p=phase(current);
+    const last=p===missions[n-1].Phases.length;
+    if (last && n===missions.length) return saved.next===null;
+    return validSave(saved.next) && mission(saved.next)===(last?n+1:n) &&
+      phase(saved.next)===(last?1:p+1);
   }
   // Optional points in the existing v1 journal. Older saves still replay to
   // their final hash. Never replace the stored journal on an unverified run.
@@ -140,7 +155,8 @@
     if (mode === 'practice') current = null;
     if (mode === 'story' && data.token && !data.complete) {
       const saved = read(key+'-battle');
-      try { if (validJournal(saved)) journal = saved; } catch {}
+      if (validVictory(saved)) won(saved.end,saved.next);
+      else if (validJournal(saved)) journal = saved;
     }
     resume = !!journal;
     readChecks(journal);
@@ -159,7 +175,7 @@
   function checkpoint(s) {
     current = mode === 'story' && data.complete ? data.current : s;
     if (mode === 'story' && !data.complete) {
-      const same = data.current && mission(data.current)===mission(s) && phase(data.current)===phase(s);
+      const same = sameStage(data.current,s);
       if (same && (phase(s)!==1 || data.archive[mission(s)]) &&
           JSON.stringify({...data.current,Timestamp:0})===JSON.stringify({...s,Timestamp:0})) return;
       if (!same) data.token = newToken();
@@ -179,13 +195,18 @@
     verified = cursor = position = 0;
     playing = true;
     previousValue = undefined;
+    if (journal && (!validJournal(journal) || number!==mission(current) || step!==phase(current))) {
+      journal = null;
+      resume = false;
+      CFHub.restoring(false);
+    }
     if (journal) {
       values.set(journal.seed);
       CFHub.restoring(true);
       return journal.ticks;
     }
     checks.clear();
-    journal = {format:1,rows,token:data.token,seed:Array.from(values),events:[],ticks:0};
+    journal = {format:1,rows,number,step,token:data.token,seed:Array.from(values),events:[],ticks:0};
     data.started = true;
     write();
     return 0;
@@ -252,12 +273,24 @@
     staged = {...journal,checks:[...checks],events:journal.events.slice(0,len)};
     try { localStorage.setItem(key+'-battle', JSON.stringify(staged)); } catch { warn(); }
   }
-  function clearBattle() {
+  function clearBattle(remove=true) {
     playing = resume = false;
     journal = staged = null;
-    if (mode === 'story' && !invalidated && read(key)?.revision === revision) {
+    if (remove && mode === 'story' && !invalidated && read(key)?.revision === revision) {
       try { localStorage.removeItem(key+'-battle'); } catch {}
     }
+  }
+  // Replace the old input stream as soon as the victory banner appears.
+  // Never let a subsequent pagehide put the last seconds of combat back.
+  // The normal end of the animation commits the final tally. If the app
+  // closes earlier, boot() can commit this snapshot exactly once instead.
+  function sealVictory(end,next) {
+    if (mode!=='story' || !playing || resume || invalidated) return;
+    const snapshot = {format:'victory-1',token:data.token,end,next};
+    if (!validVictory(snapshot) || read(key)?.revision!==revision) return warn();
+    clearBattle(false);
+    try { localStorage.setItem(key+'-battle',JSON.stringify(snapshot)); }
+    catch { warn(); }
   }
   function won(end,next) {
     const n = mission(end), finalPhase = !next || mission(next)!==n;
@@ -273,11 +306,23 @@
       for (const hero of (end.mHeroes||[]).slice(current.mHeroes?.length || 0))
         record(hero.mRecruitID).died = n;
       data.complete = !next;
-      data.current = next || end;
+      current = data.current = next || end;
       data.token = newToken();
-      write();
-      clearBattle();
+      const committed=write();
+      clearBattle(!!committed);
     }
+  }
+  function advance() {
+    const next=lastReport?.next;
+    if (!next) return;
+    const number=mission(next), step=phase(next);
+    if (mode==='practice') return restart({mode,number,step});
+    // A replay of the phase we just won rejoins the real campaign at
+    // its saved checkpoint, never with the replay's kills or casualties.
+    if (mode==='replay' && route.single && !data.complete && sameStage(next,data.current))
+      return restart({mode:'story',auto:true});
+    route={mode,number,step,auto:lastReport.finalPhase};
+    ready=true;
   }
   function result(status) {
     ready = false;
@@ -417,11 +462,11 @@
   }
   addEventListener('pagehide',flush);
   document.addEventListener('visibilitychange',()=>{if(document.hidden)flush();});
-  globalThis.CFRun = {names,badges,prepare,boot,checkpoint,checkpointDue,begin,input,tick,flush,won,result,
+  globalThis.CFRun = {names,badges,prepare,boot,checkpoint,checkpointDue,begin,input,tick,flush,sealVictory,won,result,
     retry,replayPhase,restart,reset,legacy,oldSaves,backup,replace,parse,alive,palette,testMode,
     insignia(heap,address) { insigniaPixels=heap.slice(address,address+48*16*16); },
     invalid(){ invalidated=true; warn(); },
-    advance(){ ready=true; },
+    advance,
     take(){ const v=ready; ready=false; return v; },
     get rows(){return rows;},get resume(){return resume;}, get payload(){return payload;}, get mode(){return mode;},
     get missions(){return missions;}, get data(){return data;}, get current(){return current;},

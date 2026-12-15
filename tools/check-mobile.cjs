@@ -113,7 +113,7 @@ async function run() {
     assert.deepEqual(await page.locator('#hub-foot button').allTextContents(),['Повторить этап','К миссиям']);
     for (const id of ['try-again','report-home']) {
       await tap(id);
-      assert.deepEqual(await page.locator('#hub-foot button').allTextContents(),['Нет','Да']);
+      assert.deepEqual(await page.locator('#hub-foot button').allTextContents(),['Да','Нет']);
       await tap('decline');
       assert.equal(await el('hub-title').innerText(),'Этап не пройден');
     }

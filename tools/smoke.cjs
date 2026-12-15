@@ -226,7 +226,7 @@ async function run() {
     if (dat) {
       for (const id of ['retry','home']) {
         await page.locator('#'+id).click();
-        assert.deepEqual(await page.locator('#hub-foot button').allTextContents(),['Нет','Да']);
+        assert.deepEqual(await page.locator('#hub-foot button').allTextContents(),['Да','Нет']);
         await page.locator('#decline').click();
         assert(await page.locator('#shade').isVisible());
       }

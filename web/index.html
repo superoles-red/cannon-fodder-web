@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru" class="booting" data-build="11">
+<html lang="ru" class="booting" data-build="12">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
@@ -10,15 +10,15 @@
   <link rel="apple-touch-icon" href="icon-192.png">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="preload" href="panel.woff" as="font" type="font/woff" crossorigin>
-  <link rel="stylesheet" href="style.css?v=11">
+  <link rel="stylesheet" href="style.css?v=12">
   <script defer src="packages.js"></script>
   <script defer src="localization.js?v=6"></script>
-  <script defer src="phone.js?v=11"></script>
-  <script defer src="career.js?v=11"></script>
-  <script defer src="campaign-ui.js?v=11"></script>
-  <script defer src="input.js?v=11"></script>
-  <script defer src="update.js?v=11"></script>
-  <script defer src="app.js?v=11"></script>
+  <script defer src="phone.js?v=12"></script>
+  <script defer src="career.js?v=12"></script>
+  <script defer src="campaign-ui.js?v=12"></script>
+  <script defer src="input.js?v=12"></script>
+  <script defer src="update.js?v=12"></script>
+  <script defer src="app.js?v=12"></script>
 </head>
 <body>
   <main id="launcher" aria-label="Запуск Cannon Fodder">
@@ -84,9 +84,9 @@
           <input id="touch-save-name" maxlength="12" type="text" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="done">
         </label>
         <div id="save-list"></div>
-        <div id="file-buttons"><button type="button" id="file-cancel" data-en="Back">Назад</button>
+        <div id="file-buttons"><button id="file-submit" class="primary"></button>
           <button type="button" id="file-delete" data-en="Delete">Удалить</button>
-          <button id="file-submit" class="primary"></button>
+          <button type="button" id="file-cancel" data-en="Back">Назад</button>
         </div>
       </form>
     </section>

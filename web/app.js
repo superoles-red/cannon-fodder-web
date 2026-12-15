@@ -285,7 +285,7 @@
     if (!byId('intro').checked && !args.includes('--skipintro')) args.push('--skipintro');
     window.Module = {
       canvas, gameId: part, arguments: args,
-      locateFile: name => new URL('engine/' + name + '?v=11', document.baseURI).href,
+      locateFile: name => new URL('engine/' + name + '?v=12', document.baseURI).href,
       preRun: [function (mod) {
         if (!part) return;
         const base = part === 1 ? '/Data/Dos_CD' : '/Data/Dos2_CD';
@@ -309,7 +309,7 @@
       onAbort(reason) { console.error(reason); fail(t('Движок остановился.','The game engine stopped.')); }
     };
     const script = document.createElement('script');
-    script.src = 'engine/OpenFodder.js?v=11';
+    script.src = 'engine/OpenFodder.js?v=12';
     script.onerror = () => fail(t('Не удалось загрузить движок.','Could not load the game engine.'));
     document.body.append(script);
   }

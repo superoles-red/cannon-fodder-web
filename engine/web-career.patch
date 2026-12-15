@@ -23,7 +23,7 @@ index c7b6d96..dd204c1 100644
  	if (mParams->mSkipBriefing)
  		return 1;
 diff --git a/Source/Fodder.cpp b/Source/Fodder.cpp
-index c04de48..000c4dd 100644
+index c04de48..c314694 100644
 --- a/Source/Fodder.cpp
 +++ b/Source/Fodder.cpp
 @@ -509,6 +509,13 @@ int16 cFodder::Phase_Cycle()
@@ -111,7 +111,45 @@ index c04de48..000c4dd 100644
      // Input disabled or Mission not paused?
      if (!mInput_Enabled || !mPhase_Paused)
      {
-@@ -2249,6 +2277,10 @@ void cFodder::Phase_Map_Overview_Show()
+@@ -2085,8 +2113,37 @@ loc_1280A:;
+     mGame_Data.mGamePhase_Data.mIsComplete = true;
+ }
+ 
++#ifdef __EMSCRIPTEN__
++// Snapshot only a copy. The banner appears several seconds before Phase_Loop
++// returns and Squad_Member_PhaseCount credits the live squad.
++static void MobileVictory(sGameData next, bool banner)
++{
++    if (banner) {
++        for (auto& troop : next.mSoldiers_Allocated) {
++            if (troop.mSprite && troop.mSprite != INVALID_SPRITE_PTR)
++                ++troop.mPhaseCount;
++        }
++    }
++    if (next.mMission_Phases_Remaining == 1)
++        for (auto& troop : next.mSoldiers_Allocated) troop.Promote();
++    auto end = next.ToJson("MOBILE");
++    auto checkpoint = next.Phase_Next() ? next.ToJson("MOBILE") : "";
++    EM_ASM({
++        const end = JSON.parse(UTF8ToString($0));
++        const text = UTF8ToString($1);
++        const next = text ? JSON.parse(text) : null;
++        if ($2) CFRun.sealVictory(end, next);
++        else CFRun.won(end, next);
++    }, end.c_str(), checkpoint.c_str(), int(banner));
++}
++#endif
++
+ void cFodder::Phase_Show_Complete()
+ {
++#ifdef __EMSCRIPTEN__
++    if (ModuleCareer && !mobileReplay)
++        MobileVictory(mGame_Data, true);
++#endif
+     Sprite_Destroy(&mSprites[40]);
+ 
+     if (mGame_Data.mMission_Phases_Remaining == 1)
+@@ -2249,6 +2306,10 @@ void cFodder::Phase_Map_Overview_Show()
              presentMap(false);
  #endif
          Video_Sleep(mSurfaceMapOverview, true);
@@ -122,7 +160,7 @@ index c04de48..000c4dd 100644
  
      } while (Mouse_Button_Left_Toggled() < 0);
  
-@@ -3705,6 +3737,88 @@ void cFodder::WonGame()
+@@ -3705,6 +3766,88 @@ void cFodder::WonGame()
      mWindow->SetScreenSize(mVersionCurrent->GetScreenSize());
  }
  
@@ -211,7 +249,7 @@ index c04de48..000c4dd 100644
  void cFodder::Game_Setup()
  {
  
-@@ -3726,6 +3840,9 @@ void cFodder::Game_Setup()
+@@ -3726,6 +3869,9 @@ void cFodder::Game_Setup()
          exit(1);
      }
  
@@ -221,7 +259,7 @@ index c04de48..000c4dd 100644
      mPhase_TryAgain = true;
      mGraphics->Load_pStuff();
  }
-@@ -4418,6 +4535,9 @@ int16 cFodder::Mission_Loop()
+@@ -4418,6 +4564,9 @@ int16 cFodder::Mission_Loop()
              mVideo_Done = true;
          }
  
@@ -231,7 +269,7 @@ index c04de48..000c4dd 100644
          Phase_Prepare();
          mMusic_SlowVolumeDecrease = false;
  
-@@ -4426,6 +4546,22 @@ int16 cFodder::Mission_Loop()
+@@ -4426,6 +4575,14 @@ int16 cFodder::Mission_Loop()
              mKeyCode = 0;
              mPhase_In_Progress = false;
              Squad_Member_PhaseCount();
@@ -240,21 +278,13 @@ index c04de48..000c4dd 100644
 +                // Commit victory before the original service roll, even if the
 +                // phone closes during it. Promote on a copy only.
 +                if (mobileReplay) MobileResult(-1);
-+                auto next = mGame_Data;
-+                bool last = next.mMission_Phases_Remaining == 1;
-+                if (last) for (auto& t : next.mSoldiers_Allocated) t.Promote();
-+                auto end = next.ToJson("MOBILE");
-+                auto checkpoint = next.Phase_Next() ? next.ToJson("MOBILE") : "";
-+                EM_ASM({
-+                    const next = UTF8ToString($1);
-+                    CFRun.won(JSON.parse(UTF8ToString($0)), next ? JSON.parse(next) : null);
-+                }, end.c_str(), checkpoint.c_str());
++                MobileVictory(mGame_Data, false);
 +            }
 +#endif
              mPhase_TryingAgain = true;
          }
          else
-@@ -4433,6 +4569,9 @@ int16 cFodder::Mission_Loop()
+@@ -4433,6 +4590,9 @@ int16 cFodder::Mission_Loop()
              mKeyCode = 0;
              mPhase_In_Progress = false;
  
@@ -264,7 +294,7 @@ index c04de48..000c4dd 100644
              // Game over?
              if (!mGame_Data.mRecruits_Available_Count)
              {
-@@ -4483,10 +4622,23 @@ int16 cFodder::Mission_Loop()
+@@ -4483,10 +4643,23 @@ int16 cFodder::Mission_Loop()
          if (mPhase_Aborted)
              continue;
  

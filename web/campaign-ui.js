@@ -49,8 +49,8 @@
     view(name,no,'compact choice');
     el('hub-back').hidden=true;
     body.append(node('p',message));
-    const decline=action(footer,'decline',t('Нет','No'),no);
     action(footer,'confirm',t('Да','Yes'),()=>{try {yes();} catch(e){error(e.message);}},'primary');
+    const decline=action(footer,'decline',t('Нет','No'),no);
     decline.focus({preventScroll:true});
   }
   function error(text) {
@@ -71,7 +71,7 @@
     const advance=el('advance');
     advance.textContent=finished ? t('Выбрать миссию','Choose mission') :
       replay ? t('Переиграть','Replay') : run.resume ? t('Продолжить бой','Resume battle') :
-      run.data.started ? t('Продолжить бой','Resume battle') : t('В бой','Play');
+      run.data.started ? t('Продолжить','Continue') : t('В бой','Play');
     advance.setAttribute('aria-label',advance.textContent+' · '+(finished ?
       t('Кампания завершена','Campaign complete') : label(m,p)));
     el('missions').hidden=replay;
@@ -216,16 +216,18 @@
   function result(status,report) {
     CFPhone.leave();
     el('menu-key').hidden=true;
-    const practice=run.mode==='practice',story=run.mode==='story';
-    const n=run.current?.mMissionNumber||run.route?.number;
-    const p=run.current?.mMission_Phase||run.route?.step;
+    const story=run.mode==='story';
+    const stage=status>0 ? report.end : run.current;
+    const n=stage?.mMissionNumber||run.route?.number;
+    const p=stage?.mMission_Phase||run.route?.step;
     const name=status===-1 ? t('Бой не восстановлен','Could not resume battle') :
       status===0?t('Этап не пройден','Phase failed'):
       status===1?t('Этап пройден','Phase complete'):
       status===2?t('Миссия выполнена','Mission complete'):t('Кампания завершена','Campaign complete');
     const reopen=()=>result(status,report);
     view(name,null,'compact report');
-    tabs.append(node('small',label(n,p)));
+    const mode=story?'':run.mode==='practice'?t('Тест · ','Test · '):t('Повтор · ','Replay · ');
+    tabs.append(node('small',mode+label(n,p)));
     body.append(node('h2',title(run.missions[n-1].Phases[p-1].Name)));
     if (status===-1 && story) saveButton('save-first',reopen);
     if (status>0) {
@@ -235,7 +237,7 @@
         const promoted=troops.filter(v=>v.mRank>(run.alive(report.entry).find(s=>s.mRecruitID===v.mRecruitID)?.mRank??v.mRank));
         if(promoted.length) body.append(node('p',t('Повышены · ','Promoted · ')+promoted.map(v=>run.names[v.mRecruitID]).join(', ')));
       }
-      const toCamp=status===3 || practice || run.route?.single || (!story && status===2);
+      const toCamp=!report.next;
       const question=toCamp ? t('Вернуться в лагерь?','Return to camp?') :
         status===1 ? t('Перейти к следующему этапу?','Continue to the next phase?') :
         t('Перейти к следующей миссии?','Continue to the next mission?');

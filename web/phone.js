@@ -259,9 +259,18 @@
     }
     leave();
     audio();
+    pending = false;
+    // Recruitment still runs in the engine. A confirmed continuation
+    // proceeds to the next briefing without flashing a second camp menu.
+    if (kind==='camp' && CFRun.route?.auto && (CFRun.mode==='replay' || !CFRun.data?.complete)) {
+      CFRun.route.auto=false;
+      el('menu-key').hidden=true;
+      if (CFRun.resume) CFHub.restoring(true);
+      send(1);
+      return;
+    }
     current = kind;
     mission = number; phase = step;
-    pending = false;
     startTime = performance.now();
     const panel = kind === 'camp' || kind === 'brief';
     el('player').dataset.scene = kind;
@@ -274,10 +283,6 @@
     el('save-game').disabled = !canSave;
     if (kind === 'camp') stage.classList.remove('painted');
     render();
-    if (kind==='camp' && CFRun.route?.auto && (CFRun.mode==='replay' || !CFRun.data?.complete)) {
-      CFRun.route.auto=false;
-      send(1);
-    }
   }
   function send(action) {
     if (pending) return;
@@ -297,7 +302,8 @@
     if (pending || el('hub').open || !el('shade').hidden) return;
     if (current!=='camp' || !Module.gameId) return send(1);
     if (CFRun.mode==='story' && CFRun.data?.complete) return CFHub.missions();
-    CFHub.confirm(el('advance').textContent, text(campaign[mission-1].Phases[phase-1].Name), () => {
+    const destination=missionLabel(mission)+' · '+phaseLabel(phase);
+    CFHub.confirm(el('advance').textContent, destination+' · '+text(campaign[mission-1].Phases[phase-1].Name), () => {
       el('hub').close();
       if (CFRun.resume) CFHub.restoring(true);
       send(1);
